@@ -547,6 +547,7 @@ struct tu_cmd_buffer
    struct vk_command_buffer vk;
 
    struct tu_device *device;
+   void *a5xx_priv;
 
    struct u_trace trace;
    struct u_trace_iterator trace_renderpass_start;

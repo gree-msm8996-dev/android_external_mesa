@@ -19,6 +19,8 @@ tu_entrypoints = custom_target(
 
 
 libtu_files = files(
+  'a5xx/tu5_hw.cc',
+  'a5xx/tu5_vk.cc',
   'layers/tu_rmv_layer.cc',
   'tu_autotune.cc',
   'tu_buffer.cc',

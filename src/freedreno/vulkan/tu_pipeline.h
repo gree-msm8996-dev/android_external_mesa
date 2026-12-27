@@ -170,6 +170,8 @@ struct tu_pipeline
    void *executables_mem_ctx;
    /* tu_pipeline_executable */
    struct util_dynarray executables;
+
+   void *a5xx_priv;
 };
 
 struct tu_graphics_lib_pipeline {

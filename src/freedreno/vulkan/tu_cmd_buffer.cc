@@ -8,6 +8,7 @@
  */
 
 #include "tu_cmd_buffer.h"
+#include "a5xx/tu5_vk.h"
 
 #include "vk_common_entrypoints.h"
 #include "vk_render_pass.h"
@@ -2460,6 +2461,8 @@ tu_cmd_buffer_destroy(struct vk_command_buffer *vk_cmd_buffer)
 {
    struct tu_cmd_buffer *cmd_buffer =
       container_of(vk_cmd_buffer, struct tu_cmd_buffer, vk);
+   if (cmd_buffer->a5xx_priv)
+      tu5_cmd_buffer_destroy_priv(cmd_buffer);
 
    tu_cs_finish(&cmd_buffer->cs);
    tu_cs_finish(&cmd_buffer->draw_cs);
@@ -2495,6 +2498,8 @@ tu_reset_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer,
 {
    struct tu_cmd_buffer *cmd_buffer =
       container_of(vk_cmd_buffer, struct tu_cmd_buffer, vk);
+   if (cmd_buffer->a5xx_priv)
+      tu5_cmd_buffer_reset_priv(cmd_buffer);
 
    vk_command_buffer_reset(&cmd_buffer->vk);
 

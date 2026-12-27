@@ -8,6 +8,7 @@
  */
 
 #include "tu_device.h"
+#include "a5xx/tu5_vk.h"
 
 #include "drm-uapi/drm_fourcc.h"
 #include "fdl/freedreno_layout.h"
@@ -142,6 +143,13 @@ static void
 get_device_extensions(const struct tu_physical_device *device,
                       struct vk_device_extension_table *ext)
 {
+   if (device->info->chip == 5) {
+      *ext = (struct vk_device_extension_table) { .table = {
+         .KHR_driver_properties = true,
+      } };
+      return;
+   }
+
    *ext = (struct vk_device_extension_table) { .table = {
       .KHR_8bit_storage = device->info->a7xx.storage_8bit,
       .KHR_16bit_storage = device->info->a6xx.storage_16bit,
@@ -329,6 +337,11 @@ tu_get_features(struct tu_physical_device *pdevice,
                 struct vk_features *features)
 {
    *features = (struct vk_features) { false };
+
+   if (pdevice->info->chip == 5) {
+      /* Conservative Vulkan 1.0 compute-only baseline for A5xx. */
+      return;
+   }
 
    /* Vulkan 1.0 */
    features->robustBufferAccess = true;
@@ -900,6 +913,67 @@ static void
 tu_get_properties(struct tu_physical_device *pdevice,
                   struct vk_properties *props)
 {
+   if (pdevice->info->chip == 5) {
+      props->maxImageDimension1D = (1 << 14);
+      props->maxImageDimension2D = (1 << 14);
+      props->maxImageDimension3D = (1 << 11);
+      props->maxImageDimensionCube = (1 << 14);
+      props->maxImageArrayLayers = (1 << 11);
+      props->maxTexelBufferElements = 128 * 1024 * 1024;
+      props->maxUniformBufferRange = MAX_UNIFORM_BUFFER_RANGE;
+      props->maxStorageBufferRange = MAX_STORAGE_BUFFER_RANGE;
+      props->maxPushConstantsSize = MAX_PUSH_CONSTANTS_SIZE;
+      props->maxMemoryAllocationCount = UINT32_MAX;
+      props->maxSamplerAllocationCount = 64 * 1024;
+      props->bufferImageGranularity = 64;
+      props->maxBoundDescriptorSets = pdevice->usable_sets;
+      props->maxPerStageDescriptorSamplers = 16;
+      props->maxPerStageDescriptorUniformBuffers = 12;
+      props->maxPerStageDescriptorStorageBuffers = 16;
+      props->maxPerStageDescriptorSampledImages = 16;
+      props->maxPerStageDescriptorStorageImages = 8;
+      props->maxPerStageDescriptorInputAttachments = 8;
+      props->maxPerStageResources = 64;
+      props->maxDescriptorSetSamplers = 16;
+      props->maxDescriptorSetUniformBuffers = 12;
+      props->maxDescriptorSetUniformBuffersDynamic = 8;
+      props->maxDescriptorSetStorageBuffers = 16;
+      props->maxDescriptorSetStorageBuffersDynamic = 4;
+      props->maxDescriptorSetSampledImages = 16;
+      props->maxDescriptorSetStorageImages = 8;
+      props->maxDescriptorSetInputAttachments = 8;
+      props->maxComputeSharedMemorySize = pdevice->info->cs_shared_mem_size;
+      props->maxComputeWorkGroupCount[0] = 65535;
+      props->maxComputeWorkGroupCount[1] = 65535;
+      props->maxComputeWorkGroupCount[2] = 65535;
+      props->maxComputeWorkGroupInvocations = 1024;
+      props->maxComputeWorkGroupSize[0] = 1024;
+      props->maxComputeWorkGroupSize[1] = 1024;
+      props->maxComputeWorkGroupSize[2] = 64;
+      props->minMemoryMapAlignment = 64;
+      props->minTexelBufferOffsetAlignment = 64;
+      props->minUniformBufferOffsetAlignment = 64;
+      props->minStorageBufferOffsetAlignment = 64;
+      props->maxFramebufferWidth = (1 << 14);
+      props->maxFramebufferHeight = (1 << 14);
+      props->maxFramebufferLayers = 256;
+      props->optimalBufferCopyOffsetAlignment = 128;
+      props->optimalBufferCopyRowPitchAlignment = 128;
+      props->nonCoherentAtomSize = 64;
+      props->apiVersion = VK_MAKE_VERSION(1, 0, VK_HEADER_VERSION);
+      props->driverVersion = vk_get_driver_version();
+      props->vendorID = 0x5143;
+      props->deviceID = pdevice->dev_id.chip_id;
+      props->deviceType = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+      strcpy(props->deviceName, pdevice->name);
+      memcpy(props->pipelineCacheUUID, pdevice->cache_uuid, VK_UUID_SIZE);
+      props->driverID = VK_DRIVER_ID_MESA_TURNIP;
+      snprintf(props->driverName, VK_MAX_DRIVER_NAME_SIZE, "turnip Mesa driver");
+      snprintf(props->driverInfo, VK_MAX_DRIVER_INFO_SIZE,
+               "Mesa " PACKAGE_VERSION MESA_GIT_SHA1 " (Turnip A5xx experimental)");
+      return;
+   }
+
    /* Limits */
    props->maxImageDimension1D = (1 << 14);
    props->maxImageDimension2D = (1 << 14);
@@ -1290,6 +1364,13 @@ tu_physical_device_init(struct tu_physical_device *device,
       goto fail_free_name;
    }
    switch (fd_dev_gen(&device->dev_id)) {
+   case 5:
+      device->dev_info = info;
+      device->info = &device->dev_info;
+      device->usable_gmem_size_gmem = device->gmem_size;
+      device->usable_sets = 4;
+      device->reserved_set_idx = -1;
+      break;
    case 6:
    case 7: {
       device->dev_info = info;
@@ -2350,6 +2431,9 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
       &dispatch_table, &tu_device_entrypoints, override_initial_entrypoints);
 
    switch (fd_dev_gen(&physical_device->dev_id)) {
+   case 5:
+      tu5_override_device_entrypoints(&dispatch_table);
+      break;
    case 6:
       vk_device_dispatch_table_from_entrypoints(
          &dispatch_table, &tu_device_entrypoints_a6xx, false);
@@ -2448,14 +2532,15 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
    }
 
    {
+      const bool is_a5xx = physical_device->info->chip == 5;
       struct ir3_compiler_options ir3_options = {
-         .push_ubo_with_preamble = true,
+         .push_ubo_with_preamble = !is_a5xx,
          .disable_cache = true,
          .bindless_fb_read_descriptor = -1,
          .bindless_fb_read_slot = -1,
-         .storage_16bit = physical_device->info->a6xx.storage_16bit,
-         .storage_8bit = physical_device->info->a7xx.storage_8bit,
-         .shared_push_consts = !TU_DEBUG(PUSH_CONSTS_PER_STAGE),
+         .storage_16bit = is_a5xx ? false : physical_device->info->a6xx.storage_16bit,
+         .storage_8bit = is_a5xx ? false : physical_device->info->a7xx.storage_8bit,
+         .shared_push_consts = is_a5xx ? false : !TU_DEBUG(PUSH_CONSTS_PER_STAGE),
       };
       device->compiler = ir3_compiler_create(
          NULL, &physical_device->dev_id, physical_device->info, &ir3_options);
@@ -2521,34 +2606,36 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
 
    global = (struct tu6_global *)device->global_bo->map;
    device->global_bo_map = global;
-   tu_init_clear_blit_shaders(device);
+   if (physical_device->info->chip != 5) {
+      tu_init_clear_blit_shaders(device);
 
-   result = tu_init_empty_shaders(device);
-   if (result != VK_SUCCESS) {
-      vk_startup_errorf(device->instance, result, "empty shaders");
-      goto fail_empty_shaders;
-   }
+      result = tu_init_empty_shaders(device);
+      if (result != VK_SUCCESS) {
+         vk_startup_errorf(device->instance, result, "empty shaders");
+         goto fail_empty_shaders;
+      }
 
-   global->predicate = 0;
-   global->vtx_stats_query_not_running = 1;
-   global->dbg_one = (uint32_t)-1;
-   global->dbg_gmem_total_loads = 0;
-   global->dbg_gmem_taken_loads = 0;
-   global->dbg_gmem_total_stores = 0;
-   global->dbg_gmem_taken_stores = 0;
-   for (int i = 0; i < TU_BORDER_COLOR_BUILTIN; i++) {
-      VkClearColorValue border_color = vk_border_color_value((VkBorderColor) i);
-      tu6_pack_border_color(&global->bcolor_builtin[i], &border_color,
-                            vk_border_color_is_int((VkBorderColor) i));
-   }
+      global->predicate = 0;
+      global->vtx_stats_query_not_running = 1;
+      global->dbg_one = (uint32_t)-1;
+      global->dbg_gmem_total_loads = 0;
+      global->dbg_gmem_taken_loads = 0;
+      global->dbg_gmem_total_stores = 0;
+      global->dbg_gmem_taken_stores = 0;
+      for (int i = 0; i < TU_BORDER_COLOR_BUILTIN; i++) {
+         VkClearColorValue border_color = vk_border_color_value((VkBorderColor) i);
+         tu6_pack_border_color(&global->bcolor_builtin[i], &border_color,
+                               vk_border_color_is_int((VkBorderColor) i));
+      }
 
-   /* initialize to ones so ffs can be used to find unused slots */
-   BITSET_ONES(device->custom_border_color);
+      /* initialize to ones so ffs can be used to find unused slots */
+      BITSET_ONES(device->custom_border_color);
 
-   result = tu_init_dynamic_rendering(device);
-   if (result != VK_SUCCESS) {
-      vk_startup_errorf(device->instance, result, "dynamic rendering");
-      goto fail_dynamic_rendering;
+      result = tu_init_dynamic_rendering(device);
+      if (result != VK_SUCCESS) {
+         vk_startup_errorf(device->instance, result, "dynamic rendering");
+         goto fail_dynamic_rendering;
+      }
    }
 
    device->mem_cache = vk_pipeline_cache_create(&device->vk, &pcc_info,
@@ -2593,17 +2680,19 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
       }
    }
 
-   result = tu_init_bin_preamble(device);
-   if (result != VK_SUCCESS)
-      goto fail_bin_preamble;
+   if (physical_device->info->chip != 5) {
+      result = tu_init_bin_preamble(device);
+      if (result != VK_SUCCESS)
+         goto fail_bin_preamble;
 
-   if (physical_device->info->a7xx.cmdbuf_start_a725_quirk) {
-         result = tu_init_cmdbuf_start_a725_quirk(device);
-         if (result != VK_SUCCESS)
-            goto fail_a725_workaround;
+      if (physical_device->info->a7xx.cmdbuf_start_a725_quirk) {
+            result = tu_init_cmdbuf_start_a725_quirk(device);
+            if (result != VK_SUCCESS)
+               goto fail_a725_workaround;
+      }
+
+      tu_init_dbg_reg_stomper(device);
    }
-
-   tu_init_dbg_reg_stomper(device);
 
    /* Initialize a condition variable for timeline semaphore */
    pthread_condattr_t condattr;
@@ -2629,9 +2718,11 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
    }
    pthread_condattr_destroy(&condattr);
 
-   result = tu_autotune_init(&device->autotune, device);
-   if (result != VK_SUCCESS) {
-      goto fail_timeline_cond;
+   if (physical_device->info->chip != 5) {
+      result = tu_autotune_init(&device->autotune, device);
+      if (result != VK_SUCCESS) {
+         goto fail_timeline_cond;
+      }
    }
 
    for (unsigned i = 0; i < ARRAY_SIZE(device->scratch_bos); i++)
@@ -2656,7 +2747,7 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
                      12,
                      tu_trace_create_buffer,
                      tu_trace_destroy_buffer,
-                     TU_CALLX(device, tu_trace_record_ts),
+                     physical_device->info->chip == 5 ? tu5_trace_record_ts : TU_CALLX(device, tu_trace_record_ts),
                      tu_trace_read_ts,
                      tu_trace_capture_data,
                      tu_trace_get_data,
@@ -2756,11 +2847,13 @@ tu_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
    if (device->wave_pvtmem_bo.bo)
       tu_bo_finish(device, device->wave_pvtmem_bo.bo);
 
-   tu_destroy_clear_blit_shaders(device);
+   if (device->physical_device->info->chip != 5) {
+      tu_destroy_clear_blit_shaders(device);
 
-   tu_destroy_empty_shaders(device);
+      tu_destroy_empty_shaders(device);
 
-   tu_destroy_dynamic_rendering(device);
+      tu_destroy_dynamic_rendering(device);
+   }
 
    ir3_compiler_destroy(device->compiler);
 
@@ -2782,7 +2875,8 @@ tu_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
       free(device->dbg_renderpass_stomp_cs);
    }
 
-   tu_autotune_fini(&device->autotune, device);
+   if (device->physical_device->info->chip != 5)
+      tu_autotune_fini(&device->autotune, device);
 
    tu_bo_suballocator_finish(&device->pipeline_suballoc);
    tu_bo_suballocator_finish(&device->autotune_suballoc);
