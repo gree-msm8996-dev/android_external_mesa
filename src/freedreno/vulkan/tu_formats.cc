@@ -110,6 +110,51 @@ tu_physical_device_get_format_properties(
    VkFormatProperties3 *out_properties)
 {
    VkFormatFeatureFlags2 linear = 0, optimal = 0, buffer = 0;
+   if (physical_device->info->chip == 5) {
+      switch (vk_format) {
+      case VK_FORMAT_R8_UNORM:
+      case VK_FORMAT_R8G8B8A8_UNORM:
+      case VK_FORMAT_B8G8R8A8_UNORM:
+      case VK_FORMAT_R8G8B8A8_SRGB:
+      case VK_FORMAT_B8G8R8A8_SRGB:
+         linear = optimal =
+            VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT |
+            VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+            VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT |
+            VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BLEND_BIT |
+            VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
+            VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT;
+         break;
+      case VK_FORMAT_D16_UNORM:
+      case VK_FORMAT_D24_UNORM_S8_UINT:
+      case VK_FORMAT_X8_D24_UNORM_PACK32:
+      case VK_FORMAT_D32_SFLOAT:
+         linear = optimal =
+            VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT |
+            VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
+            VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT;
+         break;
+      default:
+         break;
+      }
+      switch (vk_format) {
+      case VK_FORMAT_R32_SFLOAT:
+      case VK_FORMAT_R32G32_SFLOAT:
+      case VK_FORMAT_R32G32B32_SFLOAT:
+      case VK_FORMAT_R32G32B32A32_SFLOAT:
+      case VK_FORMAT_R8G8B8A8_UNORM:
+      case VK_FORMAT_R32_UINT:
+         buffer = VK_FORMAT_FEATURE_2_VERTEX_BUFFER_BIT;
+         break;
+      default:
+         break;
+      }
+      out_properties->linearTilingFeatures = linear;
+      out_properties->optimalTilingFeatures = optimal;
+      out_properties->bufferFeatures = buffer;
+      return;
+   }
+
    enum pipe_format format = vk_format_to_pipe_format(vk_format);
    const struct util_format_description *desc = util_format_description(format);
    const struct vk_format_ycbcr_info *ycbcr_info = vk_format_get_ycbcr_info(vk_format);
@@ -448,7 +493,8 @@ tu_get_image_format_properties(
       break;
    }
 
-   if (info->tiling == VK_IMAGE_TILING_OPTIMAL &&
+   if (physical_device->info->chip != 5 &&
+       info->tiling == VK_IMAGE_TILING_OPTIMAL &&
        info->type == VK_IMAGE_TYPE_2D &&
        (format_feature_flags &
         (VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT |
@@ -745,6 +791,7 @@ tu_GetPhysicalDeviceImageFormatProperties2(
        *    optimalDeviceAccess.
        */
       hic_props->optimalDeviceAccess = hic_props->identicalMemoryLayout =
+         physical_device->info->chip == 5 ||
          base_info->tiling == VK_IMAGE_TILING_LINEAR ||
          base_info->type == VK_IMAGE_TYPE_1D ||
          !tiling_possible(base_info->format) ||

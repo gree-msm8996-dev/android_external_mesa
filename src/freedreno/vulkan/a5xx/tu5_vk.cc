@@ -21,10 +21,14 @@
 #include "compiler/nir/nir.h"
 #include "compiler/nir/nir_builder.h"
 #include "compiler/spirv/nir_spirv.h"
+#include "drm-uapi/drm_fourcc.h"
 #include "ir3/ir3_compiler.h"
 #include "ir3/ir3_nir.h"
 #include "ir3/ir3_shader.h"
+#include "util/bitscan.h"
 #include "util/u_math.h"
+#include "vk_android.h"
+#include "vk_image.h"
 #include "vk_pipeline.h"
 
 #define TU5_MAX_SSBOS     32
@@ -89,7 +93,7 @@ struct tu5_gfx_pipeline {
 };
 
 struct tu5_image {
-   struct vk_object_base base;
+   struct vk_image vk;
    VkFormat format;
    VkExtent3D extent;
    bool is_depth;
@@ -99,10 +103,13 @@ struct tu5_image {
    uint32_t pitch;
    uint32_t pitchalign; /* log2(pitch_align_bytes) - 6 */
    uint32_t array_pitch;
+   uint64_t bo_offset;
    uint64_t size;
    uint64_t iova;
    struct tu_bo *bo;
 };
+VK_DEFINE_NONDISP_HANDLE_CASTS(tu5_image, vk.base, VkImage,
+                               VK_OBJECT_TYPE_IMAGE)
 
 struct tu5_image_view {
    struct vk_object_base base;
@@ -496,18 +503,17 @@ tu5_CreateImage(VkDevice _device,
    }
 
    struct tu5_image *img = (struct tu5_image *)
-      vk_zalloc2(&dev->vk.alloc, pAllocator, sizeof(*img), 8,
-                 VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+      vk_image_create(&dev->vk, pCreateInfo, pAllocator, sizeof(*img));
    if (!img)
       return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
 
-   vk_object_base_init(&dev->vk, &img->base, VK_OBJECT_TYPE_IMAGE);
    img->format = pCreateInfo->format;
    img->extent = pCreateInfo->extent;
    img->is_depth = is_depth;
    img->hw_fmt = cfmt;
    img->depth_fmt = dfmt;
    img->cpp = cpp;
+   img->bo_offset = 0;
    /* Match fd5_layout.c: pitchalign = cpp_shift + 6 (64B for cpp=1, 128B for cpp=2, 256B for cpp=4). */
    uint32_t cpp_shift = util_logbase2(cpp);
    uint32_t palign = 1u << (cpp_shift + 6u);
@@ -516,7 +522,40 @@ tu5_CreateImage(VkDevice _device,
    img->array_pitch = align(img->pitch * pCreateInfo->extent.height, 64u);
    img->size = align((uint64_t) img->array_pitch, 4096u);
 
-   *pImage = (VkImage) (uintptr_t) img;
+#if DETECT_OS_ANDROID
+   if (vk_image_is_android_native_buffer(&img->vk)) {
+      VkImageDrmFormatModifierExplicitCreateInfoEXT eci = {};
+      VkSubresourceLayout plane_layouts[1] = {};
+      VkResult res = vk_android_get_anb_layout(pCreateInfo, &eci, plane_layouts, 1);
+      if (res != VK_SUCCESS) {
+         vk_image_destroy(&dev->vk, pAllocator, &img->vk);
+         return res;
+      }
+      if (eci.drmFormatModifier != DRM_FORMAT_MOD_LINEAR &&
+          eci.drmFormatModifier != DRM_FORMAT_MOD_INVALID) {
+         vk_image_destroy(&dev->vk, pAllocator, &img->vk);
+         return vk_error(dev, VK_ERROR_FORMAT_NOT_SUPPORTED);
+      }
+      if (plane_layouts[0].rowPitch == 0 || (plane_layouts[0].rowPitch & 0x3fu) != 0) {
+         vk_image_destroy(&dev->vk, pAllocator, &img->vk);
+         return vk_error(dev, VK_ERROR_FORMAT_NOT_SUPPORTED);
+      }
+      img->pitch = (uint32_t) plane_layouts[0].rowPitch;
+      img->bo_offset = plane_layouts[0].offset;
+      img->array_pitch = align(img->pitch * img->extent.height, 64u);
+      img->size = align(img->bo_offset + img->array_pitch, 4096u);
+      uint32_t tz = (uint32_t) __builtin_ctz(img->pitch);
+      img->pitchalign = MIN2(tz, 8u) - 6u;
+
+      res = vk_android_import_anb(&dev->vk, pCreateInfo, pAllocator, &img->vk);
+      if (res != VK_SUCCESS) {
+         vk_image_destroy(&dev->vk, pAllocator, &img->vk);
+         return res;
+      }
+   }
+#endif
+
+   *pImage = tu5_image_to_handle(img);
    return VK_SUCCESS;
 }
 
@@ -526,11 +565,10 @@ tu5_DestroyImage(VkDevice _device,
                  const VkAllocationCallbacks *pAllocator)
 {
    VK_FROM_HANDLE(tu_device, dev, _device);
-   struct tu5_image *img = (struct tu5_image *) (uintptr_t) _image;
+   VK_FROM_HANDLE(tu5_image, img, _image);
    if (!img)
       return;
-   vk_object_base_finish(&img->base);
-   vk_free2(&dev->vk.alloc, pAllocator, img);
+   vk_image_destroy(&dev->vk, pAllocator, &img->vk);
 }
 
 static VKAPI_ATTR void VKAPI_CALL
@@ -538,7 +576,7 @@ tu5_GetImageMemoryRequirements(VkDevice _device,
                                VkImage _image,
                                VkMemoryRequirements *pMemoryRequirements)
 {
-   struct tu5_image *img = (struct tu5_image *) (uintptr_t) _image;
+   VK_FROM_HANDLE(tu5_image, img, _image);
    pMemoryRequirements->size = img->size;
    pMemoryRequirements->alignment = 4096;
    pMemoryRequirements->memoryTypeBits = 1;
@@ -559,10 +597,10 @@ tu5_BindImageMemory2(VkDevice _device,
                      const VkBindImageMemoryInfo *pBindInfos)
 {
    for (uint32_t i = 0; i < bindInfoCount; i++) {
-      struct tu5_image *img = (struct tu5_image *) (uintptr_t) pBindInfos[i].image;
+      VK_FROM_HANDLE(tu5_image, img, pBindInfos[i].image);
       VK_FROM_HANDLE(tu_device_memory, mem, pBindInfos[i].memory);
       img->bo = mem->bo;
-      img->iova = mem->bo->iova + pBindInfos[i].memoryOffset;
+      img->iova = mem->bo->iova + pBindInfos[i].memoryOffset + img->bo_offset;
    }
    return VK_SUCCESS;
 }
@@ -573,9 +611,9 @@ tu5_GetImageSubresourceLayout(VkDevice _device,
                               const VkImageSubresource *pSubresource,
                               VkSubresourceLayout *pLayout)
 {
-   struct tu5_image *img = (struct tu5_image *) (uintptr_t) _image;
+   VK_FROM_HANDLE(tu5_image, img, _image);
    memset(pLayout, 0, sizeof(*pLayout));
-   pLayout->offset = 0;
+   pLayout->offset = img->bo_offset;
    pLayout->size = img->size;
    pLayout->rowPitch = img->pitch;
    pLayout->arrayPitch = img->array_pitch;
@@ -596,7 +634,7 @@ tu5_CreateImageView(VkDevice _device,
       return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
 
    vk_object_base_init(&dev->vk, &view->base, VK_OBJECT_TYPE_IMAGE_VIEW);
-   view->image = (struct tu5_image *) (uintptr_t) pCreateInfo->image;
+   view->image = tu5_image_from_handle(pCreateInfo->image);
    view->format = pCreateInfo->format;
    view->swiz[0] = tu5_vk_to_swiz(pCreateInfo->components.r, TU5_SWIZ_X);
    view->swiz[1] = tu5_vk_to_swiz(pCreateInfo->components.g, TU5_SWIZ_Y);
@@ -2187,7 +2225,7 @@ tu5_CmdCopyBufferToImage2(VkCommandBuffer commandBuffer,
 {
    VK_FROM_HANDLE(tu_cmd_buffer, cmd_buffer, commandBuffer);
    VK_FROM_HANDLE(tu_buffer, src, pInfo->srcBuffer);
-   struct tu5_image *dst = (struct tu5_image *) (uintptr_t) pInfo->dstImage;
+   VK_FROM_HANDLE(tu5_image, dst, pInfo->dstImage);
    if (!src || !dst || !pInfo->regionCount)
       return;
 
@@ -2232,7 +2270,7 @@ tu5_CmdCopyImageToBuffer2(VkCommandBuffer commandBuffer,
                           const VkCopyImageToBufferInfo2 *pInfo)
 {
    VK_FROM_HANDLE(tu_cmd_buffer, cmd_buffer, commandBuffer);
-   struct tu5_image *src = (struct tu5_image *) (uintptr_t) pInfo->srcImage;
+   VK_FROM_HANDLE(tu5_image, src, pInfo->srcImage);
    VK_FROM_HANDLE(tu_buffer, dst, pInfo->dstBuffer);
    if (!src || !dst || !pInfo->regionCount)
       return;
@@ -2278,8 +2316,8 @@ tu5_CmdCopyImage2(VkCommandBuffer commandBuffer,
                   const VkCopyImageInfo2 *pInfo)
 {
    VK_FROM_HANDLE(tu_cmd_buffer, cmd_buffer, commandBuffer);
-   struct tu5_image *src = (struct tu5_image *) (uintptr_t) pInfo->srcImage;
-   struct tu5_image *dst = (struct tu5_image *) (uintptr_t) pInfo->dstImage;
+   VK_FROM_HANDLE(tu5_image, src, pInfo->srcImage);
+   VK_FROM_HANDLE(tu5_image, dst, pInfo->dstImage);
    if (!src || !dst || !pInfo->regionCount)
       return;
 

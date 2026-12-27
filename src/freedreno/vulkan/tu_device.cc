@@ -145,8 +145,26 @@ get_device_extensions(const struct tu_physical_device *device,
 {
    if (device->info->chip == 5) {
       *ext = (struct vk_device_extension_table) { .table = {
+         .KHR_bind_memory2 = true,
+         .KHR_copy_commands2 = true,
+         .KHR_create_renderpass2 = true,
+         .KHR_dedicated_allocation = true,
          .KHR_driver_properties = true,
+         .KHR_external_fence = true,
+         .KHR_external_fence_fd = true,
+         .KHR_external_memory = true,
+         .KHR_external_memory_fd = true,
+         .KHR_external_semaphore = true,
+         .KHR_external_semaphore_fd = true,
+         .KHR_get_memory_requirements2 = true,
+         .EXT_external_memory_dma_buf = true,
       } };
+#if DETECT_OS_ANDROID
+      if (vk_android_get_ugralloc() != NULL) {
+         ext->ANDROID_external_memory_android_hardware_buffer = true;
+         ext->ANDROID_native_buffer = true;
+      }
+#endif
       return;
    }
 
