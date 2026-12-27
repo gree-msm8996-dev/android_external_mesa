@@ -1482,3 +1482,17 @@ tu5_hw_emit_blit2d_fini(struct tu5_cs_writer *w, uint64_t ts_iova)
    w_uche_invalidate(w);
    w_wfi(w);
 }
+
+void
+tu5_hw_emit_mem_write(struct tu5_cs_writer *w,
+                      uint64_t dst_iova,
+                      const uint32_t *dwords,
+                      uint32_t count)
+{
+   if (!count)
+      return;
+   w_pkt7(w, CP_MEM_WRITE, 2 + count);
+   w_emit_qw(w, dst_iova);
+   for (uint32_t i = 0; i < count; i++)
+      w_emit(w, dwords[i]);
+}

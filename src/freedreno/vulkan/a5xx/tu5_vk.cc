@@ -26,6 +26,7 @@
 #include "ir3/ir3_nir.h"
 #include "ir3/ir3_shader.h"
 #include "util/bitscan.h"
+#include "util/log.h"
 #include "util/u_math.h"
 #include "vk_android.h"
 #include "vk_image.h"
@@ -2416,6 +2417,178 @@ tu5_CmdDispatch(VkCommandBuffer commandBuffer,
    cmd_buffer->cs.cur = w.cur;
 }
 
+static VKAPI_ATTR void VKAPI_CALL
+tu5_CmdUpdateBuffer(VkCommandBuffer commandBuffer,
+                    VkBuffer dstBuffer,
+                    VkDeviceSize dstOffset,
+                    VkDeviceSize dataSize,
+                    const void *pData)
+{
+   VK_FROM_HANDLE(tu_cmd_buffer, cmd_buffer, commandBuffer);
+   VK_FROM_HANDLE(tu_buffer, dst, dstBuffer);
+   if (!dst || !pData || !dataSize)
+      return;
+
+   const uint8_t *src = (const uint8_t *) pData;
+   uint64_t total_dwords = dataSize / 4;
+   for (uint64_t off_dw = 0; off_dw < total_dwords; ) {
+      uint32_t chunk = (uint32_t) MIN2(total_dwords - off_dw, 256u);
+      uint32_t tmp[256];
+      memcpy(tmp, src + off_dw * 4, chunk * 4);
+      if (tu_cs_reserve_space(&cmd_buffer->cs, 3 + chunk) != VK_SUCCESS)
+         return;
+      struct tu5_cs_writer w = {
+         .cur = cmd_buffer->cs.cur,
+         .end = cmd_buffer->cs.end,
+      };
+      tu5_hw_emit_mem_write(&w, dst->iova + dstOffset + off_dw * 4, tmp, chunk);
+      cmd_buffer->cs.cur = w.cur;
+      off_dw += chunk;
+   }
+
+   if (tu_cs_reserve_space(&cmd_buffer->cs, TU5_HW_BARRIER_DWORDS) == VK_SUCCESS) {
+      struct tu5_cs_writer w = {
+         .cur = cmd_buffer->cs.cur,
+         .end = cmd_buffer->cs.end,
+      };
+      tu5_hw_emit_barrier(&w, global_iova(cmd_buffer, seqno_dummy));
+      cmd_buffer->cs.cur = w.cur;
+   }
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+tu5_CmdFillBuffer(VkCommandBuffer commandBuffer,
+                  VkBuffer dstBuffer,
+                  VkDeviceSize dstOffset,
+                  VkDeviceSize size,
+                  uint32_t data)
+{
+   VK_FROM_HANDLE(tu_cmd_buffer, cmd_buffer, commandBuffer);
+   VK_FROM_HANDLE(tu_buffer, dst, dstBuffer);
+   if (!dst || dstOffset >= dst->vk.size)
+      return;
+
+   VkDeviceSize actual = (size == VK_WHOLE_SIZE)
+                            ? (dst->vk.size - dstOffset)
+                            : MIN2(size, dst->vk.size - dstOffset);
+   uint64_t total_dwords = actual / 4;
+   if (!total_dwords)
+      return;
+
+   uint32_t fill[256];
+   for (uint32_t i = 0; i < 256; i++)
+      fill[i] = data;
+
+   for (uint64_t off_dw = 0; off_dw < total_dwords; ) {
+      uint32_t chunk = (uint32_t) MIN2(total_dwords - off_dw, 256u);
+      if (tu_cs_reserve_space(&cmd_buffer->cs, 3 + chunk) != VK_SUCCESS)
+         return;
+      struct tu5_cs_writer w = {
+         .cur = cmd_buffer->cs.cur,
+         .end = cmd_buffer->cs.end,
+      };
+      tu5_hw_emit_mem_write(&w, dst->iova + dstOffset + off_dw * 4, fill, chunk);
+      cmd_buffer->cs.cur = w.cur;
+      off_dw += chunk;
+   }
+
+   if (tu_cs_reserve_space(&cmd_buffer->cs, TU5_HW_BARRIER_DWORDS) == VK_SUCCESS) {
+      struct tu5_cs_writer w = {
+         .cur = cmd_buffer->cs.cur,
+         .end = cmd_buffer->cs.end,
+      };
+      tu5_hw_emit_barrier(&w, global_iova(cmd_buffer, seqno_dummy));
+      cmd_buffer->cs.cur = w.cur;
+   }
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+tu5_CmdDrawIndirect(VkCommandBuffer commandBuffer,
+                    VkBuffer buffer,
+                    VkDeviceSize offset,
+                    uint32_t drawCount,
+                    uint32_t stride)
+{
+   mesa_logw_once("turnip/a5xx: vkCmdDrawIndirect is not yet implemented");
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+tu5_CmdDrawIndexedIndirect(VkCommandBuffer commandBuffer,
+                           VkBuffer buffer,
+                           VkDeviceSize offset,
+                           uint32_t drawCount,
+                           uint32_t stride)
+{
+   mesa_logw_once("turnip/a5xx: vkCmdDrawIndexedIndirect is not yet implemented");
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+tu5_CmdDispatchIndirect(VkCommandBuffer commandBuffer,
+                        VkBuffer buffer,
+                        VkDeviceSize offset)
+{
+   mesa_logw_once("turnip/a5xx: vkCmdDispatchIndirect is not yet implemented");
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+tu5_CmdClearColorImage(VkCommandBuffer commandBuffer,
+                       VkImage image,
+                       VkImageLayout imageLayout,
+                       const VkClearColorValue *pColor,
+                       uint32_t rangeCount,
+                       const VkImageSubresourceRange *pRanges)
+{
+   mesa_logw_once("turnip/a5xx: vkCmdClearColorImage is not yet implemented");
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+tu5_CmdClearDepthStencilImage(VkCommandBuffer commandBuffer,
+                              VkImage image,
+                              VkImageLayout imageLayout,
+                              const VkClearDepthStencilValue *pDepthStencil,
+                              uint32_t rangeCount,
+                              const VkImageSubresourceRange *pRanges)
+{
+   mesa_logw_once("turnip/a5xx: vkCmdClearDepthStencilImage is not yet implemented");
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+tu5_CmdClearAttachments(VkCommandBuffer commandBuffer,
+                        uint32_t attachmentCount,
+                        const VkClearAttachment *pAttachments,
+                        uint32_t rectCount,
+                        const VkClearRect *pRects)
+{
+   mesa_logw_once("turnip/a5xx: vkCmdClearAttachments is not yet implemented");
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+tu5_CmdCopyQueryPoolResults(VkCommandBuffer commandBuffer,
+                            VkQueryPool queryPool,
+                            uint32_t firstQuery,
+                            uint32_t queryCount,
+                            VkBuffer dstBuffer,
+                            VkDeviceSize dstOffset,
+                            VkDeviceSize stride,
+                            VkQueryResultFlags flags)
+{
+   mesa_logw_once("turnip/a5xx: vkCmdCopyQueryPoolResults is not yet implemented");
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+tu5_CmdBlitImage2(VkCommandBuffer commandBuffer,
+                  const VkBlitImageInfo2 *pBlitImageInfo)
+{
+   mesa_logw_once("turnip/a5xx: vkCmdBlitImage2 is not yet implemented");
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+tu5_CmdResolveImage2(VkCommandBuffer commandBuffer,
+                     const VkResolveImageInfo2 *pResolveImageInfo)
+{
+   mesa_logw_once("turnip/a5xx: vkCmdResolveImage2 is not yet implemented");
+}
+
 void
 tu5_override_device_entrypoints(struct vk_device_dispatch_table *table)
 {
@@ -2465,4 +2638,17 @@ tu5_override_device_entrypoints(struct vk_device_dispatch_table *table)
    table->CmdDispatch = tu5_CmdDispatch;
    table->CmdDraw = tu5_CmdDraw;
    table->CmdDrawIndexed = tu5_CmdDrawIndexed;
+   table->CmdDrawIndirect = tu5_CmdDrawIndirect;
+   table->CmdDrawIndexedIndirect = tu5_CmdDrawIndexedIndirect;
+   table->CmdDispatchIndirect = tu5_CmdDispatchIndirect;
+   table->CmdUpdateBuffer = tu5_CmdUpdateBuffer;
+   table->CmdFillBuffer = tu5_CmdFillBuffer;
+   table->CmdClearColorImage = tu5_CmdClearColorImage;
+   table->CmdClearDepthStencilImage = tu5_CmdClearDepthStencilImage;
+   table->CmdClearAttachments = tu5_CmdClearAttachments;
+   table->CmdCopyQueryPoolResults = tu5_CmdCopyQueryPoolResults;
+   table->CmdBlitImage = vk_common_CmdBlitImage;
+   table->CmdBlitImage2 = tu5_CmdBlitImage2;
+   table->CmdResolveImage = vk_common_CmdResolveImage;
+   table->CmdResolveImage2 = tu5_CmdResolveImage2;
 }

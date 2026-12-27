@@ -399,6 +399,11 @@ void tu5_hw_emit_blit2d_img(struct tu5_cs_writer *w,
                             uint32_t width, uint32_t height);
 void tu5_hw_emit_blit2d_fini(struct tu5_cs_writer *w, uint64_t ts_iova);
 
+void tu5_hw_emit_mem_write(struct tu5_cs_writer *w,
+                           uint64_t dst_iova,
+                           const uint32_t *dwords,
+                           uint32_t count);
+
 #ifdef __cplusplus
 }
 #endif
