@@ -98,6 +98,203 @@ w_cache_flush_ts(struct tu5_cs_writer *w, uint64_t ts_iova)
    w_event_write(w, CACHE_FLUSH_TS, ts_iova);
 }
 
+/* ---- Enum translation helpers ---- */
+
+static enum a5xx_color_fmt
+tu5_fmt_to_rb(enum tu5_color_fmt fmt)
+{
+   switch (fmt) {
+   case TU5_FMT_R8_UNORM:
+      return RB5_R8_UNORM;
+   case TU5_FMT_R8G8B8A8_UNORM:
+   case TU5_FMT_B8G8R8A8_UNORM:
+   case TU5_FMT_R8G8B8A8_SRGB:
+   case TU5_FMT_B8G8R8A8_SRGB:
+   default:
+      return RB5_R8G8B8A8_UNORM;
+   }
+}
+
+static enum a5xx_tex_fmt
+tu5_fmt_to_tfmt(enum tu5_color_fmt fmt)
+{
+   switch (fmt) {
+   case TU5_FMT_R8_UNORM:
+      return TFMT5_8_UNORM;
+   case TU5_FMT_R8G8B8A8_UNORM:
+   case TU5_FMT_B8G8R8A8_UNORM:
+   case TU5_FMT_R8G8B8A8_SRGB:
+   case TU5_FMT_B8G8R8A8_SRGB:
+   default:
+      return TFMT5_8_8_8_8_UNORM;
+   }
+}
+
+static enum a3xx_color_swap
+tu5_fmt_to_swap(enum tu5_color_fmt fmt)
+{
+   switch (fmt) {
+   case TU5_FMT_B8G8R8A8_UNORM:
+   case TU5_FMT_B8G8R8A8_SRGB:
+      return WXYZ;
+   case TU5_FMT_R8_UNORM:
+   case TU5_FMT_R8G8B8A8_UNORM:
+   case TU5_FMT_R8G8B8A8_SRGB:
+   default:
+      return WZYX;
+   }
+}
+
+static bool
+tu5_fmt_is_srgb(enum tu5_color_fmt fmt)
+{
+   return fmt == TU5_FMT_R8G8B8A8_SRGB || fmt == TU5_FMT_B8G8R8A8_SRGB;
+}
+
+static enum a5xx_depth_format
+tu5_dfmt_to_hw(enum tu5_depth_fmt fmt)
+{
+   switch (fmt) {
+   case TU5_DFMT_D16_UNORM:
+      return DEPTH5_16;
+   case TU5_DFMT_D24_UNORM_S8_UINT:
+      return DEPTH5_24_8;
+   case TU5_DFMT_D32_SFLOAT:
+      return DEPTH5_32;
+   case TU5_DFMT_NONE:
+   default:
+      return DEPTH5_NONE;
+   }
+}
+
+static enum a5xx_vtx_fmt
+tu5_vfmt_to_hw(enum tu5_vtx_fmt fmt)
+{
+   switch (fmt) {
+   case TU5_VFMT_R32_FLOAT:
+      return VFMT5_32_FLOAT;
+   case TU5_VFMT_R32G32_FLOAT:
+      return VFMT5_32_32_FLOAT;
+   case TU5_VFMT_R32G32B32_FLOAT:
+      return VFMT5_32_32_32_FLOAT;
+   case TU5_VFMT_R32G32B32A32_FLOAT:
+      return VFMT5_32_32_32_32_FLOAT;
+   case TU5_VFMT_R8G8B8A8_UNORM:
+      return VFMT5_8_8_8_8_UNORM;
+   case TU5_VFMT_R32_UINT:
+      return VFMT5_32_UINT;
+   default:
+      return VFMT5_32_32_32_32_FLOAT;
+   }
+}
+
+static enum pc_di_primtype
+tu5_prim_to_hw(enum tu5_prim_type prim)
+{
+   switch (prim) {
+   case TU5_PRIM_POINT_LIST:
+      return DI_PT_POINTLIST;
+   case TU5_PRIM_LINE_LIST:
+      return DI_PT_LINELIST;
+   case TU5_PRIM_LINE_STRIP:
+      return DI_PT_LINESTRIP;
+   case TU5_PRIM_TRIANGLE_STRIP:
+      return DI_PT_TRISTRIP;
+   case TU5_PRIM_TRIANGLE_FAN:
+      return DI_PT_TRIFAN;
+   case TU5_PRIM_TRIANGLE_LIST:
+   default:
+      return DI_PT_TRILIST;
+   }
+}
+
+static enum adreno_compare_func
+tu5_cmp_to_hw(enum tu5_compare_op op)
+{
+   switch (op) {
+   case TU5_CMP_NEVER:            return FUNC_NEVER;
+   case TU5_CMP_LESS:             return FUNC_LESS;
+   case TU5_CMP_EQUAL:            return FUNC_EQUAL;
+   case TU5_CMP_LESS_OR_EQUAL:    return FUNC_LEQUAL;
+   case TU5_CMP_GREATER:          return FUNC_GREATER;
+   case TU5_CMP_NOT_EQUAL:        return FUNC_NOTEQUAL;
+   case TU5_CMP_GREATER_OR_EQUAL: return FUNC_GEQUAL;
+   case TU5_CMP_ALWAYS:
+   default:                       return FUNC_ALWAYS;
+   }
+}
+
+static enum adreno_rb_blend_factor
+tu5_bf_to_hw(enum tu5_blend_factor f)
+{
+   switch (f) {
+   case TU5_BF_ZERO:                     return FACTOR_ZERO;
+   case TU5_BF_ONE:                      return FACTOR_ONE;
+   case TU5_BF_SRC_COLOR:                return FACTOR_SRC_COLOR;
+   case TU5_BF_ONE_MINUS_SRC_COLOR:      return FACTOR_ONE_MINUS_SRC_COLOR;
+   case TU5_BF_DST_COLOR:                return FACTOR_DST_COLOR;
+   case TU5_BF_ONE_MINUS_DST_COLOR:      return FACTOR_ONE_MINUS_DST_COLOR;
+   case TU5_BF_SRC_ALPHA:                return FACTOR_SRC_ALPHA;
+   case TU5_BF_ONE_MINUS_SRC_ALPHA:      return FACTOR_ONE_MINUS_SRC_ALPHA;
+   case TU5_BF_DST_ALPHA:                return FACTOR_DST_ALPHA;
+   case TU5_BF_ONE_MINUS_DST_ALPHA:      return FACTOR_ONE_MINUS_DST_ALPHA;
+   case TU5_BF_CONSTANT_COLOR:           return FACTOR_CONSTANT_COLOR;
+   case TU5_BF_ONE_MINUS_CONSTANT_COLOR: return FACTOR_ONE_MINUS_CONSTANT_COLOR;
+   case TU5_BF_CONSTANT_ALPHA:           return FACTOR_CONSTANT_ALPHA;
+   case TU5_BF_ONE_MINUS_CONSTANT_ALPHA: return FACTOR_ONE_MINUS_CONSTANT_ALPHA;
+   case TU5_BF_SRC_ALPHA_SATURATE:       return FACTOR_SRC_ALPHA_SATURATE;
+   default:                              return FACTOR_ONE;
+   }
+}
+
+static enum a3xx_rb_blend_opcode
+tu5_bo_to_hw(enum tu5_blend_op op)
+{
+   switch (op) {
+   case TU5_BO_SUBTRACT:         return BLEND_SRC_MINUS_DST;
+   case TU5_BO_REVERSE_SUBTRACT: return BLEND_DST_MINUS_SRC;
+   case TU5_BO_MIN:              return BLEND_MIN_DST_SRC;
+   case TU5_BO_MAX:              return BLEND_MAX_DST_SRC;
+   case TU5_BO_ADD:
+   default:                      return BLEND_DST_PLUS_SRC;
+   }
+}
+
+static enum a5xx_tex_filter
+tu5_filter_to_hw(enum tu5_tex_filter f)
+{
+   return f == TU5_FILTER_LINEAR ? A5XX_TEX_LINEAR : A5XX_TEX_NEAREST;
+}
+
+static enum a5xx_tex_clamp
+tu5_wrap_to_hw(enum tu5_tex_wrap wrap)
+{
+   switch (wrap) {
+   case TU5_WRAP_REPEAT:          return A5XX_TEX_REPEAT;
+   case TU5_WRAP_CLAMP_TO_EDGE:   return A5XX_TEX_CLAMP_TO_EDGE;
+   case TU5_WRAP_MIRROR_REPEAT:   return A5XX_TEX_MIRROR_REPEAT;
+   case TU5_WRAP_CLAMP_TO_BORDER: return A5XX_TEX_CLAMP_TO_BORDER;
+   case TU5_WRAP_MIRROR_CLAMP:    return A5XX_TEX_MIRROR_CLAMP;
+   default:                       return A5XX_TEX_CLAMP_TO_EDGE;
+   }
+}
+
+static enum a5xx_tex_swiz
+tu5_swiz_to_hw(enum tu5_tex_swiz s)
+{
+   switch (s) {
+   case TU5_SWIZ_X:    return A5XX_TEX_X;
+   case TU5_SWIZ_Y:    return A5XX_TEX_Y;
+   case TU5_SWIZ_Z:    return A5XX_TEX_Z;
+   case TU5_SWIZ_W:    return A5XX_TEX_W;
+   case TU5_SWIZ_ZERO: return A5XX_TEX_ZERO;
+   case TU5_SWIZ_ONE:  return A5XX_TEX_ONE;
+   default:            return A5XX_TEX_X;
+   }
+}
+
+/* ---- State load helpers ---- */
+
 static inline void
 w_load_shader(struct tu5_cs_writer *w,
               enum a4xx_state_block sb,
@@ -137,6 +334,136 @@ w_load_consts(struct tu5_cs_writer *w,
    w_emit(w, CP_LOAD_STATE4_2_EXT_SRC_ADDR_HI(0));
    for (uint32_t i = 0; i < padded_dwords; i++)
       w_emit(w, i < const_dwords ? consts[i] : 0u);
+}
+
+static void
+w_load_ssbos(struct tu5_cs_writer *w,
+             enum a4xx_state_block sb,
+             const struct tu5_ssbo_desc *ssbos,
+             uint32_t ssbo_cnt)
+{
+   if (!ssbo_cnt)
+      return;
+   /* Unlike a6xx, A5xx SSBO size is in bytes. */
+   w_pkt7(w, CP_LOAD_STATE4, 3 + 2 * ssbo_cnt);
+   w_emit(w, CP_LOAD_STATE4_0_DST_OFF(0) |
+                CP_LOAD_STATE4_0_STATE_SRC(SS4_DIRECT) |
+                CP_LOAD_STATE4_0_STATE_BLOCK(sb) |
+                CP_LOAD_STATE4_0_NUM_UNIT(ssbo_cnt));
+   w_emit(w, CP_LOAD_STATE4_1_STATE_TYPE(ST4_CONSTANTS) |
+                CP_LOAD_STATE4_1_EXT_SRC_ADDR(0));
+   w_emit(w, CP_LOAD_STATE4_2_EXT_SRC_ADDR_HI(0));
+   for (uint32_t i = 0; i < ssbo_cnt; i++) {
+      uint32_t sz = ssbos[i].size;
+      w_emit(w, A5XX_SSBO_1_0_WIDTH(sz & 0xffffu));
+      w_emit(w, A5XX_SSBO_1_1_HEIGHT(sz >> 16));
+   }
+
+   w_pkt7(w, CP_LOAD_STATE4, 3 + 2 * ssbo_cnt);
+   w_emit(w, CP_LOAD_STATE4_0_DST_OFF(0) |
+                CP_LOAD_STATE4_0_STATE_SRC(SS4_DIRECT) |
+                CP_LOAD_STATE4_0_STATE_BLOCK(sb) |
+                CP_LOAD_STATE4_0_NUM_UNIT(ssbo_cnt));
+   w_emit(w, CP_LOAD_STATE4_1_STATE_TYPE(ST4_UBO) |
+                CP_LOAD_STATE4_1_EXT_SRC_ADDR(0));
+   w_emit(w, CP_LOAD_STATE4_2_EXT_SRC_ADDR_HI(0));
+   for (uint32_t i = 0; i < ssbo_cnt; i++)
+      w_emit_qw(w, ssbos[i].iova);
+}
+
+static void
+w_load_textures(struct tu5_cs_writer *w,
+                enum a4xx_state_block sb,
+                const struct tu5_sampler_desc *samps,
+                uint32_t samp_cnt,
+                const struct tu5_tex_desc *texs,
+                uint32_t tex_cnt)
+{
+   /* Match fd5_emit.c emit_textures() and copy.txt:804-833 */
+   if (samp_cnt > 0) {
+      w_pkt7(w, CP_LOAD_STATE4, 3 + 4 * samp_cnt);
+      w_emit(w, CP_LOAD_STATE4_0_DST_OFF(0) |
+                   CP_LOAD_STATE4_0_STATE_SRC(SS4_DIRECT) |
+                   CP_LOAD_STATE4_0_STATE_BLOCK(sb) |
+                   CP_LOAD_STATE4_0_NUM_UNIT(samp_cnt));
+      w_emit(w, CP_LOAD_STATE4_1_STATE_TYPE(ST4_SHADER) |
+                   CP_LOAD_STATE4_1_EXT_SRC_ADDR(0));
+      w_emit(w, CP_LOAD_STATE4_2_EXT_SRC_ADDR_HI(0));
+      for (uint32_t i = 0; i < samp_cnt; i++) {
+         const struct tu5_sampler_desc *s = &samps[i];
+         float min_lod = s->mip_linear ? s->min_lod : MIN2(s->min_lod, 0.125f);
+         float max_lod = s->mip_linear ? s->max_lod : MIN2(s->max_lod, 0.125f);
+         uint32_t samp0 =
+            (s->mip_linear ? A5XX_TEX_SAMP_0_MIPFILTER_LINEAR_NEAR : 0) |
+            A5XX_TEX_SAMP_0_XY_MAG(tu5_filter_to_hw(s->mag_filter)) |
+            A5XX_TEX_SAMP_0_XY_MIN(tu5_filter_to_hw(s->min_filter)) |
+            A5XX_TEX_SAMP_0_WRAP_S(tu5_wrap_to_hw(s->wrap_s)) |
+            A5XX_TEX_SAMP_0_WRAP_T(tu5_wrap_to_hw(s->wrap_t)) |
+            A5XX_TEX_SAMP_0_WRAP_R(tu5_wrap_to_hw(s->wrap_r)) |
+            A5XX_TEX_SAMP_0_LOD_BIAS(s->lod_bias);
+         uint32_t samp1 =
+            (s->unnormalized_coords ? A5XX_TEX_SAMP_1_UNNORM_COORDS : 0) |
+            A5XX_TEX_SAMP_1_MIN_LOD(min_lod) |
+            A5XX_TEX_SAMP_1_MAX_LOD(max_lod);
+         if (s->compare_enable)
+            samp1 |= A5XX_TEX_SAMP_1_COMPARE_FUNC(tu5_cmp_to_hw(s->compare_op));
+         w_emit(w, samp0);
+         w_emit(w, samp1);
+         w_emit(w, 0x00000000); /* BCOLOR_OFFSET = 0 */
+         w_emit(w, 0x00000000);
+      }
+   }
+
+   if (tex_cnt > 0) {
+      w_pkt7(w, CP_LOAD_STATE4, 3 + 12 * tex_cnt);
+      w_emit(w, CP_LOAD_STATE4_0_DST_OFF(0) |
+                   CP_LOAD_STATE4_0_STATE_SRC(SS4_DIRECT) |
+                   CP_LOAD_STATE4_0_STATE_BLOCK(sb) |
+                   CP_LOAD_STATE4_0_NUM_UNIT(tex_cnt));
+      w_emit(w, CP_LOAD_STATE4_1_STATE_TYPE(ST4_CONSTANTS) |
+                   CP_LOAD_STATE4_1_EXT_SRC_ADDR(0));
+      w_emit(w, CP_LOAD_STATE4_2_EXT_SRC_ADDR_HI(0));
+      for (uint32_t i = 0; i < tex_cnt; i++) {
+         const struct tu5_tex_desc *t = &texs[i];
+         if (!t->valid) {
+            for (int k = 0; k < 12; k++)
+               w_emit(w, 0x00000000);
+            continue;
+         }
+         uint32_t tc0 =
+            A5XX_TEX_CONST_0_TILE_MODE(TILE5_LINEAR) |
+            A5XX_TEX_CONST_0_FMT(tu5_fmt_to_tfmt(t->fmt)) |
+            A5XX_TEX_CONST_0_SWAP(tu5_fmt_to_swap(t->fmt)) |
+            A5XX_TEX_CONST_0_SAMPLES(MSAA_ONE) |
+            A5XX_TEX_CONST_0_MIPLVLS(t->miplevels ? (t->miplevels - 1) : 0) |
+            A5XX_TEX_CONST_0_SWIZ_X(tu5_swiz_to_hw(t->swiz[0])) |
+            A5XX_TEX_CONST_0_SWIZ_Y(tu5_swiz_to_hw(t->swiz[1])) |
+            A5XX_TEX_CONST_0_SWIZ_Z(tu5_swiz_to_hw(t->swiz[2])) |
+            A5XX_TEX_CONST_0_SWIZ_W(tu5_swiz_to_hw(t->swiz[3])) |
+            (tu5_fmt_is_srgb(t->fmt) ? A5XX_TEX_CONST_0_SRGB : 0);
+         uint32_t tc1 = A5XX_TEX_CONST_1_WIDTH(t->width) |
+                        A5XX_TEX_CONST_1_HEIGHT(t->height);
+         uint32_t tc2 = A5XX_TEX_CONST_2_PITCHALIGN(t->pitchalign) |
+                        A5XX_TEX_CONST_2_PITCH(t->pitch) |
+                        A5XX_TEX_CONST_2_TYPE(A5XX_TEX_2D);
+         uint32_t tc3 = A5XX_TEX_CONST_3_ARRAY_PITCH(t->array_pitch);
+         uint32_t tc4 = (uint32_t) (t->iova & 0xffffffffu);
+         uint32_t tc5 = (uint32_t) (t->iova >> 32) |
+                        A5XX_TEX_CONST_5_DEPTH(t->depth ? t->depth : 1);
+         w_emit(w, tc0);
+         w_emit(w, tc1);
+         w_emit(w, tc2);
+         w_emit(w, tc3);
+         w_emit(w, tc4);
+         w_emit(w, tc5);
+         w_emit(w, 0x00000000); /* 6 */
+         w_emit(w, 0x00000000); /* 7 */
+         w_emit(w, 0x00000000); /* 8 */
+         w_emit(w, 0x00000000); /* 9 */
+         w_emit(w, 0x00000000); /* 10 */
+         w_emit(w, 0x00000000); /* 11 */
+      }
+   }
 }
 
 void
@@ -206,10 +533,7 @@ tu5_hw_emit_barrier(struct tu5_cs_writer *w, uint64_t ts_iova)
 void
 tu5_hw_emit_dispatch(struct tu5_cs_writer *w,
                      const struct tu5_cs_prog_info *prog,
-                     const struct tu5_ssbo_desc *ssbos,
-                     uint32_t ssbo_count,
-                     const uint32_t *consts,
-                     uint32_t const_dwords,
+                     const struct tu5_stage_resources *cs_res,
                      const uint32_t groups[3],
                      uint64_t ts_iova)
 {
@@ -221,7 +545,6 @@ tu5_hw_emit_dispatch(struct tu5_cs_writer *w,
    assert(prog->constlen % 4 == 0);
    uint32_t constlen = prog->constlen / 4;
 
-   /* Match fd5_compute.c cs_program_emit() and stage193 compute.txt */
    w_pkt4(w, REG_A5XX_SP_SP_CNTL, 1);
    w_emit(w, 0x00000000);
 
@@ -256,7 +579,6 @@ tu5_hw_emit_dispatch(struct tu5_cs_writer *w,
    w_emit(w, constlen);
    w_emit(w, instrlen);
 
-   /* SP_CS_OBJ_START_LO/HI + SP_CS_PVT_MEM_PARAM/ADDR_LO/ADDR_HI/SIZE */
    w_pkt4(w, REG_A5XX_SP_CS_OBJ_START_LO, 6);
    w_emit_qw(w, prog->shader_iova);
    w_emit(w, 0x00000000);
@@ -276,39 +598,25 @@ tu5_hw_emit_dispatch(struct tu5_cs_writer *w,
 
    w_load_shader(w, SB4_CS_SHADER, prog->shader_iova, instrlen);
 
-   w_pkt4(w, REG_A5XX_TPL1_CS_TEX_COUNT, 1);
-   w_emit(w, 0x00000000);
-
-   if (ssbo_count > 0) {
-      /* Unlike a6xx, A5xx SSBO size is in bytes. */
-      w_pkt7(w, CP_LOAD_STATE4, 3 + 2 * ssbo_count);
-      w_emit(w, CP_LOAD_STATE4_0_DST_OFF(0) |
-                   CP_LOAD_STATE4_0_STATE_SRC(SS4_DIRECT) |
-                   CP_LOAD_STATE4_0_STATE_BLOCK(SB4_CS_SSBO) |
-                   CP_LOAD_STATE4_0_NUM_UNIT(ssbo_count));
-      w_emit(w, CP_LOAD_STATE4_1_STATE_TYPE(ST4_CONSTANTS) |
-                   CP_LOAD_STATE4_1_EXT_SRC_ADDR(0));
-      w_emit(w, CP_LOAD_STATE4_2_EXT_SRC_ADDR_HI(0));
-      for (uint32_t i = 0; i < ssbo_count; i++) {
-         uint32_t sz = ssbos[i].size;
-         w_emit(w, A5XX_SSBO_1_0_WIDTH(sz & 0xffffu));
-         w_emit(w, A5XX_SSBO_1_1_HEIGHT(sz >> 16));
-      }
-
-      w_pkt7(w, CP_LOAD_STATE4, 3 + 2 * ssbo_count);
-      w_emit(w, CP_LOAD_STATE4_0_DST_OFF(0) |
-                   CP_LOAD_STATE4_0_STATE_SRC(SS4_DIRECT) |
-                   CP_LOAD_STATE4_0_STATE_BLOCK(SB4_CS_SSBO) |
-                   CP_LOAD_STATE4_0_NUM_UNIT(ssbo_count));
-      w_emit(w, CP_LOAD_STATE4_1_STATE_TYPE(ST4_UBO) |
-                   CP_LOAD_STATE4_1_EXT_SRC_ADDR(0));
-      w_emit(w, CP_LOAD_STATE4_2_EXT_SRC_ADDR_HI(0));
-      for (uint32_t i = 0; i < ssbo_count; i++)
-         w_emit_qw(w, ssbos[i].iova);
+   uint32_t cs_tex_cnt = cs_res ? cs_res->tex_cnt : 0;
+   if (cs_res && (cs_res->samp_cnt || cs_res->tex_cnt)) {
+      w_load_textures(w, SB4_CS_TEX,
+                      cs_res->samps, cs_res->samp_cnt,
+                      cs_res->texs, cs_res->tex_cnt);
+      w_pkt4(w, REG_A5XX_TPL1_VS_TEX_COUNT, 4);
+      w_emit(w, 0); w_emit(w, 0); w_emit(w, 0); w_emit(w, 0);
+      w_pkt4(w, REG_A5XX_TPL1_FS_TEX_COUNT, 1);
+      w_emit(w, 0);
    }
+   w_pkt4(w, REG_A5XX_TPL1_CS_TEX_COUNT, 1);
+   w_emit(w, cs_tex_cnt);
+
+   if (cs_res && cs_res->ssbo_cnt)
+      w_load_ssbos(w, SB4_CS_SSBO, cs_res->ssbos, cs_res->ssbo_cnt);
 
    w_wfi(w);
-   w_load_consts(w, SB4_CS_SHADER, consts, const_dwords);
+   if (cs_res && cs_res->const_dwords)
+      w_load_consts(w, SB4_CS_SHADER, cs_res->consts, cs_res->const_dwords);
 
    const uint32_t *ls = prog->local_size;
    w_pkt4(w, REG_A5XX_HLSQ_CS_NDRANGE_0, 7);
@@ -340,44 +648,19 @@ tu5_hw_emit_dispatch(struct tu5_cs_writer *w,
 
 /* ---- A530 Graphics (sysmem / BYPASS) ---- */
 
-static enum a3xx_color_swap
-tu5_fmt_to_swap(enum tu5_color_fmt fmt)
-{
-   switch (fmt) {
-   case TU5_FMT_B8G8R8A8_UNORM:
-      return WXYZ;
-   case TU5_FMT_R8G8B8A8_UNORM:
-   case TU5_FMT_R8G8B8A8_SRGB:
-   default:
-      return WZYX;
-   }
-}
-
-static enum a5xx_vtx_fmt
-tu5_vfmt_to_hw(enum tu5_vtx_fmt fmt)
-{
-   switch (fmt) {
-   case TU5_VFMT_R32G32_FLOAT:
-      return VFMT5_32_32_FLOAT;
-   case TU5_VFMT_R32G32B32_FLOAT:
-      return VFMT5_32_32_32_FLOAT;
-   case TU5_VFMT_R32G32B32A32_FLOAT:
-   default:
-      return VFMT5_32_32_32_32_FLOAT;
-   }
-}
-
 void
 tu5_hw_emit_sysmem_begin(struct tu5_cs_writer *w,
                          uint32_t fb_w,
                          uint32_t fb_h,
-                         const struct tu5_mrt_desc *mrt0)
+                         const struct tu5_mrt_desc *mrt0,
+                         const struct tu5_zs_desc *zs)
 {
    /* Match fd5_gmem.c fd5_emit_sysmem_prep() and over.txt */
    w_pkt7(w, CP_SKIP_IB2_ENABLE_GLOBAL, 1);
    w_emit(w, 0x00000000);
 
    w_event_write(w, PC_CCU_INVALIDATE_COLOR, 0);
+   w_event_write(w, PC_CCU_INVALIDATE_DEPTH, 0);
 
    w_pkt4(w, REG_A5XX_PC_POWER_CNTL, 1);
    w_emit(w, 0x00000003); /* num_sp_cores (4) - 1 */
@@ -399,6 +682,10 @@ tu5_hw_emit_sysmem_begin(struct tu5_cs_writer *w,
    w_emit(w, A5XX_GRAS_SC_WINDOW_SCISSOR_BR_X(fb_w - 1) |
                 A5XX_GRAS_SC_WINDOW_SCISSOR_BR_Y(fb_h - 1));
 
+   w_pkt4(w, REG_A5XX_VSC_RESOLVE_CNTL, 2);
+   w_emit(w, A5XX_VSC_RESOLVE_CNTL_X(fb_w) | A5XX_VSC_RESOLVE_CNTL_Y(fb_h));
+   w_emit(w, 0x00000000); /* UNKNOWN_0CDE */
+
    w_pkt4(w, REG_A5XX_RB_RESOLVE_CNTL_1, 2);
    w_emit(w, A5XX_RB_RESOLVE_CNTL_1_X(0) | A5XX_RB_RESOLVE_CNTL_1_Y(0));
    w_emit(w, A5XX_RB_RESOLVE_CNTL_2_X(fb_w - 1) |
@@ -413,16 +700,39 @@ tu5_hw_emit_sysmem_begin(struct tu5_cs_writer *w,
    w_pkt7(w, CP_SET_VISIBILITY_OVERRIDE, 1);
    w_emit(w, 0x00000001);
 
-   /* Disable depth/stencil & LRZ */
-   w_pkt4(w, REG_A5XX_RB_DEPTH_CNTL, 1);
+   /* Depth/stencil buffer */
+   if (zs && zs->fmt != TU5_DFMT_NONE) {
+      enum a5xx_depth_format dfmt = tu5_dfmt_to_hw(zs->fmt);
+      w_pkt4(w, REG_A5XX_RB_DEPTH_BUFFER_INFO, 5);
+      w_emit(w, A5XX_RB_DEPTH_BUFFER_INFO_DEPTH_FORMAT(dfmt));
+      w_emit_qw(w, zs->iova);
+      w_emit(w, A5XX_RB_DEPTH_BUFFER_PITCH(zs->pitch));
+      w_emit(w, A5XX_RB_DEPTH_BUFFER_ARRAY_PITCH(zs->array_pitch));
+
+      w_pkt4(w, REG_A5XX_GRAS_SU_DEPTH_BUFFER_INFO, 1);
+      w_emit(w, A5XX_GRAS_SU_DEPTH_BUFFER_INFO_DEPTH_FORMAT(dfmt));
+   } else {
+      w_pkt4(w, REG_A5XX_RB_DEPTH_BUFFER_INFO, 5);
+      w_emit(w, 0x00000000); /* DEPTH5_NONE */
+      w_emit(w, 0x00000000);
+      w_emit(w, 0x00000000);
+      w_emit(w, 0x00000000);
+      w_emit(w, 0x00000000);
+      w_pkt4(w, REG_A5XX_GRAS_SU_DEPTH_BUFFER_INFO, 1);
+      w_emit(w, 0x00000000);
+   }
+
+   w_pkt4(w, REG_A5XX_RB_DEPTH_FLAG_BUFFER_BASE_LO, 3);
    w_emit(w, 0x00000000);
-   w_pkt4(w, REG_A5XX_RB_DEPTH_BUFFER_INFO, 5);
-   w_emit(w, 0x00000000); /* DEPTH5_NONE */
+   w_emit(w, 0x00000000);
+   w_emit(w, 0x00000000);
+
+   w_pkt4(w, REG_A5XX_GRAS_LRZ_BUFFER_BASE_LO, 3);
    w_emit(w, 0x00000000);
    w_emit(w, 0x00000000);
    w_emit(w, 0x00000000);
+   w_pkt4(w, REG_A5XX_GRAS_LRZ_FAST_CLEAR_BUFFER_BASE_LO, 2);
    w_emit(w, 0x00000000);
-   w_pkt4(w, REG_A5XX_GRAS_SU_DEPTH_BUFFER_INFO, 1);
    w_emit(w, 0x00000000);
    w_pkt4(w, REG_A5XX_RB_STENCIL_CONTROL, 1);
    w_emit(w, 0x00000000);
@@ -433,9 +743,10 @@ tu5_hw_emit_sysmem_begin(struct tu5_cs_writer *w,
    for (uint32_t i = 0; i < 8; i++) {
       w_pkt4(w, REG_A5XX_RB_MRT_BUF_INFO(i), 5);
       if (i == 0 && mrt0) {
-         bool srgb = (mrt0->fmt == TU5_FMT_R8G8B8A8_SRGB);
+         bool srgb = tu5_fmt_is_srgb(mrt0->fmt);
+         enum a5xx_color_fmt rbfmt = tu5_fmt_to_rb(mrt0->fmt);
          enum a3xx_color_swap swap = tu5_fmt_to_swap(mrt0->fmt);
-         w_emit(w, A5XX_RB_MRT_BUF_INFO_COLOR_FORMAT(RB5_R8G8B8A8_UNORM) |
+         w_emit(w, A5XX_RB_MRT_BUF_INFO_COLOR_FORMAT(rbfmt) |
                       A5XX_RB_MRT_BUF_INFO_COLOR_TILE_MODE(TILE5_LINEAR) |
                       A5XX_RB_MRT_BUF_INFO_COLOR_SWAP(swap) |
                       (srgb ? A5XX_RB_MRT_BUF_INFO_COLOR_SRGB : 0));
@@ -444,7 +755,7 @@ tu5_hw_emit_sysmem_begin(struct tu5_cs_writer *w,
          w_emit_qw(w, mrt0->iova);
 
          w_pkt4(w, REG_A5XX_SP_FS_MRT_REG(0), 1);
-         w_emit(w, A5XX_SP_FS_MRT_REG_COLOR_FORMAT(RB5_R8G8B8A8_UNORM) |
+         w_emit(w, A5XX_SP_FS_MRT_REG_COLOR_FORMAT(rbfmt) |
                       (srgb ? A5XX_SP_FS_MRT_REG_COLOR_SRGB : 0));
       } else {
          w_emit(w, 0x00000000);
@@ -474,6 +785,62 @@ tu5_hw_emit_sysmem_begin(struct tu5_cs_writer *w,
 }
 
 void
+tu5_hw_emit_sysmem_clear(struct tu5_cs_writer *w,
+                         bool clear_color,
+                         uint32_t packed_color,
+                         bool clear_depth,
+                         bool clear_stencil,
+                         uint32_t packed_zs,
+                         uint64_t ts_iova)
+{
+   if (!clear_color && !clear_depth && !clear_stencil)
+      return;
+
+   /* Match fd5_draw.c fd5_clear() */
+   w_pkt4(w, REG_A5XX_RB_RENDER_CNTL, 1);
+   w_emit(w, 0x00000000);
+   w_pkt4(w, REG_A5XX_GRAS_SC_CNTL, 1);
+   w_emit(w, 0x00000008);
+
+   if (clear_color) {
+      w_pkt4(w, REG_A5XX_RB_BLIT_CNTL, 1);
+      w_emit(w, A5XX_RB_BLIT_CNTL_BUF(BLIT_MRT0));
+
+      w_pkt4(w, REG_A5XX_RB_CLEAR_CNTL, 1);
+      w_emit(w, A5XX_RB_CLEAR_CNTL_FAST_CLEAR |
+                   A5XX_RB_CLEAR_CNTL_MASK(0xf));
+
+      w_pkt4(w, REG_A5XX_RB_CLEAR_COLOR_DW0, 4);
+      w_emit(w, packed_color);
+      w_emit(w, 0x00000000);
+      w_emit(w, 0x00000000);
+      w_emit(w, 0x00000000);
+
+      w_event_write(w, BLIT, ts_iova);
+   }
+
+   if (clear_depth || clear_stencil) {
+      uint32_t mask = (clear_depth ? 0x1u : 0x0u) |
+                      (clear_stencil ? 0x2u : 0x0u);
+      w_pkt4(w, REG_A5XX_RB_BLIT_CNTL, 1);
+      w_emit(w, A5XX_RB_BLIT_CNTL_BUF(BLIT_ZS));
+
+      w_pkt4(w, REG_A5XX_RB_CLEAR_CNTL, 1);
+      w_emit(w, A5XX_RB_CLEAR_CNTL_FAST_CLEAR |
+                   A5XX_RB_CLEAR_CNTL_MASK(mask));
+
+      w_pkt4(w, REG_A5XX_RB_CLEAR_COLOR_DW0, 1);
+      w_emit(w, packed_zs);
+
+      w_event_write(w, BLIT, ts_iova);
+   }
+
+   /* Disable fast clear so subsequent draws behave normally */
+   w_pkt4(w, REG_A5XX_RB_CLEAR_CNTL, 1);
+   w_emit(w, 0x00000000);
+}
+
+void
 tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
                      const struct tu5_gfx_prog_info *prog,
                      const struct tu5_viewport_scissor *vp,
@@ -481,10 +848,9 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
                      uint32_t vtx_buf_cnt,
                      const struct tu5_vtx_attr_desc *vtx_attrs,
                      uint32_t vtx_attr_cnt,
-                     uint32_t vertex_count,
-                     uint32_t instance_count,
-                     uint32_t first_vertex,
-                     uint32_t first_instance)
+                     const struct tu5_stage_resources *vs_res,
+                     const struct tu5_stage_resources *fs_res,
+                     const struct tu5_draw_info *draw)
 {
    /* Viewport & scissor (Vulkan NDC z in [0, 1], y downward) */
    float xscale = vp->width * 0.5f;
@@ -519,11 +885,20 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
    w_emit(w, A5XX_GRAS_SC_VIEWPORT_SCISSOR_BR_0_X(sx1) |
                 A5XX_GRAS_SC_VIEWPORT_SCISSOR_BR_0_Y(sy1));
 
-   /* Rasterizer & blend state (no cull, no blend, opaque copy to RT0) */
+   /* Rasterizer state */
    w_pkt4(w, REG_A5XX_GRAS_CL_CNTL, 1);
    w_emit(w, 0x00000000);
+
+   uint32_t su_cntl = A5XX_GRAS_SU_CNTL_LINEHALFWIDTH(0.5f);
+   if (prog->rast.cull_mode == TU5_CULL_FRONT || prog->rast.cull_mode == TU5_CULL_BOTH)
+      su_cntl |= A5XX_GRAS_SU_CNTL_CULL_FRONT;
+   if (prog->rast.cull_mode == TU5_CULL_BACK || prog->rast.cull_mode == TU5_CULL_BOTH)
+      su_cntl |= A5XX_GRAS_SU_CNTL_CULL_BACK;
+   if (prog->rast.front_cw)
+      su_cntl |= A5XX_GRAS_SU_CNTL_FRONT_CW;
    w_pkt4(w, REG_A5XX_GRAS_SU_CNTL, 1);
-   w_emit(w, A5XX_GRAS_SU_CNTL_LINEHALFWIDTH(0.5f));
+   w_emit(w, su_cntl);
+
    w_pkt4(w, REG_A5XX_GRAS_SU_POINT_MINMAX, 2);
    w_emit(w, A5XX_GRAS_SU_POINT_MINMAX_MIN(1.0f) |
                 A5XX_GRAS_SU_POINT_MINMAX_MAX(1.0f));
@@ -533,14 +908,63 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
    w_pkt4(w, REG_A5XX_PC_RASTER_CNTL, 1);
    w_emit(w, 0x00000012);
 
-   w_pkt4(w, REG_A5XX_RB_MRT_CONTROL(0), 2);
-   w_emit(w, A5XX_RB_MRT_CONTROL_ROP_CODE(ROP_COPY) |
-                A5XX_RB_MRT_CONTROL_COMPONENT_ENABLE(0xf));
+   /* Depth state */
+   uint32_t depth_cntl = A5XX_RB_DEPTH_CNTL_ZFUNC(tu5_cmp_to_hw(prog->zsa.depth_op));
+   if (prog->zsa.depth_test)
+      depth_cntl |= A5XX_RB_DEPTH_CNTL_Z_TEST_ENABLE | A5XX_RB_DEPTH_CNTL_Z_READ_ENABLE;
+   if (prog->zsa.depth_write)
+      depth_cntl |= A5XX_RB_DEPTH_CNTL_Z_WRITE_ENABLE;
+   w_pkt4(w, REG_A5XX_RB_DEPTH_CNTL, 1);
+   w_emit(w, depth_cntl);
+   w_pkt4(w, REG_A5XX_RB_DEPTH_PLANE_CNTL, 1);
    w_emit(w, 0x00000000);
+   w_pkt4(w, REG_A5XX_GRAS_SU_DEPTH_PLANE_CNTL, 1);
+   w_emit(w, 0x00000000);
+
+   /* Blend state */
+   const struct tu5_blend_state *bl = &prog->blend;
+   uint32_t mrt_ctrl = A5XX_RB_MRT_CONTROL_ROP_CODE(ROP_COPY) |
+                       A5XX_RB_MRT_CONTROL_COMPONENT_ENABLE(bl->write_mask & 0xf);
+   uint32_t mrt_blend = 0;
+   if (bl->enable) {
+      mrt_ctrl |= A5XX_RB_MRT_CONTROL_BLEND | A5XX_RB_MRT_CONTROL_BLEND2;
+      mrt_blend =
+         A5XX_RB_MRT_BLEND_CONTROL_RGB_SRC_FACTOR(tu5_bf_to_hw(bl->src_rgb)) |
+         A5XX_RB_MRT_BLEND_CONTROL_RGB_BLEND_OPCODE(tu5_bo_to_hw(bl->op_rgb)) |
+         A5XX_RB_MRT_BLEND_CONTROL_RGB_DEST_FACTOR(tu5_bf_to_hw(bl->dst_rgb)) |
+         A5XX_RB_MRT_BLEND_CONTROL_ALPHA_SRC_FACTOR(tu5_bf_to_hw(bl->src_alpha)) |
+         A5XX_RB_MRT_BLEND_CONTROL_ALPHA_BLEND_OPCODE(tu5_bo_to_hw(bl->op_alpha)) |
+         A5XX_RB_MRT_BLEND_CONTROL_ALPHA_DEST_FACTOR(tu5_bf_to_hw(bl->dst_alpha));
+   }
+   uint32_t blend_mask = bl->enable ? 1u : 0u;
+   w_pkt4(w, REG_A5XX_RB_MRT_CONTROL(0), 2);
+   w_emit(w, mrt_ctrl);
+   w_emit(w, mrt_blend);
    w_pkt4(w, REG_A5XX_RB_BLEND_CNTL, 1);
-   w_emit(w, A5XX_RB_BLEND_CNTL_SAMPLE_MASK(0xffff));
+   w_emit(w, A5XX_RB_BLEND_CNTL_ENABLE_BLEND(blend_mask) |
+                A5XX_RB_BLEND_CNTL_SAMPLE_MASK(0xffff));
    w_pkt4(w, REG_A5XX_SP_BLEND_CNTL, 1);
-   w_emit(w, A5XX_SP_BLEND_CNTL_UNK8);
+   w_emit(w, A5XX_SP_BLEND_CNTL_ENABLE_BLEND(blend_mask) |
+                A5XX_SP_BLEND_CNTL_UNK8);
+
+   w_pkt4(w, REG_A5XX_RB_BLEND_RED, 8);
+   const float *bc = bl->constants;
+   w_emit(w, A5XX_RB_BLEND_RED_FLOAT(bc[0]) |
+                A5XX_RB_BLEND_RED_UINT((uint32_t) (CLAMP(bc[0], 0.f, 1.f) * 0xff)) |
+                A5XX_RB_BLEND_RED_SINT((uint32_t) (int32_t) (CLAMP(bc[0], -1.f, 1.f) * 0x7f)));
+   w_emit(w, A5XX_RB_BLEND_RED_F32(bc[0]));
+   w_emit(w, A5XX_RB_BLEND_GREEN_FLOAT(bc[1]) |
+                A5XX_RB_BLEND_GREEN_UINT((uint32_t) (CLAMP(bc[1], 0.f, 1.f) * 0xff)) |
+                A5XX_RB_BLEND_GREEN_SINT((uint32_t) (int32_t) (CLAMP(bc[1], -1.f, 1.f) * 0x7f)));
+   w_emit(w, A5XX_RB_BLEND_GREEN_F32(bc[1]));
+   w_emit(w, A5XX_RB_BLEND_BLUE_FLOAT(bc[2]) |
+                A5XX_RB_BLEND_BLUE_UINT((uint32_t) (CLAMP(bc[2], 0.f, 1.f) * 0xff)) |
+                A5XX_RB_BLEND_BLUE_SINT((uint32_t) (int32_t) (CLAMP(bc[2], -1.f, 1.f) * 0x7f)));
+   w_emit(w, A5XX_RB_BLEND_BLUE_F32(bc[2]));
+   w_emit(w, A5XX_RB_BLEND_ALPHA_FLOAT(bc[3]) |
+                A5XX_RB_BLEND_ALPHA_UINT((uint32_t) (CLAMP(bc[3], 0.f, 1.f) * 0xff)) |
+                A5XX_RB_BLEND_ALPHA_SINT((uint32_t) (int32_t) (CLAMP(bc[3], -1.f, 1.f) * 0x7f)));
+   w_emit(w, A5XX_RB_BLEND_ALPHA_F32(bc[3]));
 
    uint32_t num_rts = prog->num_rts ? prog->num_rts : 1;
    w_pkt4(w, REG_A5XX_RB_FS_OUTPUT_CNTL, 2);
@@ -580,8 +1004,10 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
    w_emit(w, 0x00000000);
 
    w_pkt4(w, REG_A5XX_HLSQ_VS_CNTL, 5);
-   w_emit(w, A5XX_HLSQ_VS_CNTL_INSTRLEN(vs_instrlen));
-   w_emit(w, A5XX_HLSQ_FS_CNTL_INSTRLEN(fs_instrlen));
+   w_emit(w, A5XX_HLSQ_VS_CNTL_INSTRLEN(vs_instrlen) |
+                (prog->vs_has_ssbo ? A5XX_HLSQ_VS_CNTL_SSBO_ENABLE : 0));
+   w_emit(w, A5XX_HLSQ_FS_CNTL_INSTRLEN(fs_instrlen) |
+                (prog->fs_has_ssbo ? A5XX_HLSQ_FS_CNTL_SSBO_ENABLE : 0));
    w_emit(w, 0x00000000);
    w_emit(w, 0x00000000);
    w_emit(w, 0x00000000);
@@ -690,15 +1116,15 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
    w_emit(w, A5XX_HLSQ_CONTROL_2_REG_FACEREGID(prog->face_regid) |
                 A5XX_HLSQ_CONTROL_2_REG_SAMPLEID(prog->samp_id_regid) |
                 A5XX_HLSQ_CONTROL_2_REG_SAMPLEMASK(prog->samp_mask_regid) |
-                A5XX_HLSQ_CONTROL_2_REG_CENTERRHW(prog->ij_regid[1]));
+                A5XX_HLSQ_CONTROL_2_REG_CENTERRHW(prog->ij_regid[2]));
    w_emit(w, A5XX_HLSQ_CONTROL_3_REG_IJ_PERSP_PIXEL(prog->ij_regid[0]) |
                 A5XX_HLSQ_CONTROL_3_REG_IJ_LINEAR_PIXEL(prog->ij_regid[3]) |
-                A5XX_HLSQ_CONTROL_3_REG_IJ_PERSP_CENTROID(prog->ij_regid[2]) |
-                A5XX_HLSQ_CONTROL_3_REG_IJ_PERSP_CENTROID(prog->ij_regid[4]));
+                A5XX_HLSQ_CONTROL_3_REG_IJ_PERSP_CENTROID(prog->ij_regid[1]) |
+                A5XX_HLSQ_CONTROL_3_REG_IJ_LINEAR_CENTROID(prog->ij_regid[4]));
    w_emit(w, A5XX_HLSQ_CONTROL_4_REG_XYCOORDREGID(prog->coord_regid) |
                 A5XX_HLSQ_CONTROL_4_REG_ZWCOORDREGID(prog->zwcoord_regid) |
-                A5XX_HLSQ_CONTROL_4_REG_IJ_PERSP_SAMPLE(prog->ij_regid[2]) |
-                A5XX_HLSQ_CONTROL_4_REG_IJ_LINEAR_SAMPLE(prog->ij_regid[5]));
+                A5XX_HLSQ_CONTROL_4_REG_IJ_PERSP_SAMPLE(prog->ij_regid[5]) |
+                A5XX_HLSQ_CONTROL_4_REG_IJ_LINEAR_SAMPLE(TU5_REG_INVALID));
 
    w_pkt4(w, REG_A5XX_SP_FS_CTRL_REG0, 1);
    w_emit(w, (prog->fs_total_in > 0 ? A5XX_SP_FS_CTRL_REG0_VARYING : 0) |
@@ -719,14 +1145,20 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
 
    uint32_t interp_mask =
       (tu5_valid_reg(prog->ij_regid[0]) ? A5XX_GRAS_CNTL_IJ_PERSP_PIXEL : 0) |
+      (tu5_valid_reg(prog->ij_regid[1]) ? A5XX_GRAS_CNTL_IJ_PERSP_CENTROID : 0) |
       (tu5_valid_reg(prog->ij_regid[3]) ? A5XX_GRAS_CNTL_IJ_LINEAR_PIXEL : 0) |
+      (tu5_valid_reg(prog->ij_regid[4]) ? A5XX_GRAS_CNTL_IJ_LINEAR_CENTROID : 0) |
+      (tu5_valid_reg(prog->ij_regid[5]) ? A5XX_GRAS_CNTL_IJ_PERSP_SAMPLE : 0) |
       (prog->fragcoord_compmask ?
-         (A5XX_GRAS_CNTL_COORD_MASK(prog->fragcoord_compmask) | A5XX_GRAS_CNTL_IJ_LINEAR_PIXEL) : 0);
+         (A5XX_GRAS_CNTL_COORD_MASK(prog->fragcoord_compmask) | A5XX_GRAS_CNTL_IJ_LINEAR_PIXEL) : 0) |
+      (prog->fs_frag_face ? A5XX_GRAS_CNTL_IJ_LINEAR_PIXEL : 0);
    w_pkt4(w, REG_A5XX_GRAS_CNTL, 1);
    w_emit(w, interp_mask);
    w_pkt4(w, REG_A5XX_RB_RENDER_CONTROL0, 2);
    w_emit(w, interp_mask);
-   w_emit(w, 0x00000000);
+   w_emit(w, (tu5_valid_reg(prog->samp_mask_regid) ? A5XX_RB_RENDER_CONTROL1_SAMPLEMASK : 0) |
+                (prog->fs_frag_face ? A5XX_RB_RENDER_CONTROL1_FACENESS : 0) |
+                (tu5_valid_reg(prog->samp_id_regid) ? A5XX_RB_RENDER_CONTROL1_SAMPLEID : 0));
 
    w_pkt4(w, REG_A5XX_SP_FS_OUTPUT_CNTL, 1);
    w_emit(w, A5XX_SP_FS_OUTPUT_CNTL_MRT(num_rts) |
@@ -744,6 +1176,13 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
    w_emit(w, A5XX_VPC_PACK_NUMNONPOSVAR(prog->fs_total_in) |
                 A5XX_VPC_PACK_PSIZELOC(prog->psize_loc));
 
+   w_pkt4(w, REG_A5XX_VPC_VARYING_INTERP_MODE(0), 8);
+   for (uint32_t i = 0; i < 8; i++)
+      w_emit(w, prog->vinterp[i]);
+   w_pkt4(w, REG_A5XX_VPC_VARYING_PS_REPL_MODE(0), 8);
+   for (uint32_t i = 0; i < 8; i++)
+      w_emit(w, prog->vpsrepl[i]);
+
    w_pkt4(w, REG_A5XX_GRAS_VS_CL_CNTL, 1);
    w_emit(w, 0x00000000);
    w_pkt4(w, REG_A5XX_VPC_CLIP_CNTL, 1);
@@ -755,11 +1194,30 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
 
    w_load_shader(w, SB4_FS_SHADER, prog->fs_iova, fs_instrlen);
 
-   /* Constant pools */
-   if (prog->vs_const_dwords > 0)
-      w_load_consts(w, SB4_VS_SHADER, prog->vs_consts, prog->vs_const_dwords);
-   if (prog->fs_const_dwords > 0)
-      w_load_consts(w, SB4_FS_SHADER, prog->fs_consts, prog->fs_const_dwords);
+   /* Per-stage constants, SSBOs, and TPL1 textures/samplers */
+   if (vs_res) {
+      w_load_consts(w, SB4_VS_SHADER, vs_res->consts, vs_res->const_dwords);
+      if (vs_res->ssbo_cnt)
+         w_load_ssbos(w, SB4_SSBO, vs_res->ssbos, vs_res->ssbo_cnt);
+      if (vs_res->samp_cnt || vs_res->tex_cnt)
+         w_load_textures(w, SB4_VS_TEX, vs_res->samps, vs_res->samp_cnt,
+                         vs_res->texs, vs_res->tex_cnt);
+   }
+   w_pkt4(w, REG_A5XX_TPL1_VS_TEX_COUNT, 1);
+   w_emit(w, vs_res ? vs_res->tex_cnt : 0);
+
+   if (fs_res) {
+      w_load_consts(w, SB4_FS_SHADER, fs_res->consts, fs_res->const_dwords);
+      if (fs_res->ssbo_cnt)
+         w_load_ssbos(w, SB4_SSBO, fs_res->ssbos, fs_res->ssbo_cnt);
+      if (fs_res->samp_cnt || fs_res->tex_cnt)
+         w_load_textures(w, SB4_FS_TEX, fs_res->samps, fs_res->samp_cnt,
+                         fs_res->texs, fs_res->tex_cnt);
+   }
+   w_pkt4(w, REG_A5XX_TPL1_FS_TEX_COUNT, 1);
+   w_emit(w, fs_res ? fs_res->tex_cnt : 0);
+   w_pkt4(w, REG_A5XX_TPL1_CS_TEX_COUNT, 1);
+   w_emit(w, 0);
 
    /* Vertex fetch */
    uint32_t emitted = 0;
@@ -781,7 +1239,7 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
                    A5XX_VFD_DECODE_INSTR_FORMAT(tu5_vfmt_to_hw(a->fmt)) |
                    A5XX_VFD_DECODE_INSTR_SWAP(WZYX) |
                    A5XX_VFD_DECODE_INSTR_UNK30 |
-                   A5XX_VFD_DECODE_INSTR_FLOAT);
+                   (a->is_int ? 0 : A5XX_VFD_DECODE_INSTR_FLOAT));
       w_emit(w, 0x00000001); /* STEP_RATE */
 
       w_pkt4(w, REG_A5XX_VFD_DEST_CNTL(emitted), 1);
@@ -803,8 +1261,8 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
    w_emit(w, 0x00000000);
 
    w_pkt4(w, REG_A5XX_VFD_INDEX_OFFSET, 2);
-   w_emit(w, first_vertex);
-   w_emit(w, first_instance);
+   w_emit(w, (uint32_t) draw->vertex_offset);
+   w_emit(w, draw->first_instance);
 
    w_pkt4(w, REG_A5XX_PC_RESTART_INDEX, 1);
    w_emit(w, 0xffffffff);
@@ -814,13 +1272,29 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
    w_pkt4(w, REG_A5XX_GRAS_SC_CNTL, 1);
    w_emit(w, 0x00000008);
 
-   w_pkt7(w, CP_DRAW_INDX_OFFSET, 3);
-   w_emit(w, CP_DRAW_INDX_OFFSET_0_PRIM_TYPE(DI_PT_TRILIST) |
-                CP_DRAW_INDX_OFFSET_0_SOURCE_SELECT(DI_SRC_SEL_AUTO_INDEX) |
-                CP_DRAW_INDX_OFFSET_0_VIS_CULL(IGNORE_VISIBILITY) |
-                CP_DRAW_INDX_OFFSET_0_INDEX_SIZE(INDEX4_SIZE_32_BIT));
-   w_emit(w, instance_count);
-   w_emit(w, vertex_count);
+   enum pc_di_primtype pt = tu5_prim_to_hw(draw->prim);
+   if (draw->indexed) {
+      enum a4xx_index_size idx_sz =
+         draw->index_32bit ? INDEX4_SIZE_32_BIT : INDEX4_SIZE_16_BIT;
+      w_pkt7(w, CP_DRAW_INDX_OFFSET, 7);
+      w_emit(w, CP_DRAW_INDX_OFFSET_0_PRIM_TYPE(pt) |
+                   CP_DRAW_INDX_OFFSET_0_SOURCE_SELECT(DI_SRC_SEL_DMA) |
+                   CP_DRAW_INDX_OFFSET_0_VIS_CULL(IGNORE_VISIBILITY) |
+                   CP_DRAW_INDX_OFFSET_0_INDEX_SIZE(idx_sz));
+      w_emit(w, draw->instance_count);
+      w_emit(w, draw->count);
+      w_emit(w, 0x00000000);
+      w_emit_qw(w, draw->index_iova);
+      w_emit(w, draw->max_indices);
+   } else {
+      w_pkt7(w, CP_DRAW_INDX_OFFSET, 3);
+      w_emit(w, CP_DRAW_INDX_OFFSET_0_PRIM_TYPE(pt) |
+                   CP_DRAW_INDX_OFFSET_0_SOURCE_SELECT(DI_SRC_SEL_AUTO_INDEX) |
+                   CP_DRAW_INDX_OFFSET_0_VIS_CULL(IGNORE_VISIBILITY) |
+                   CP_DRAW_INDX_OFFSET_0_INDEX_SIZE(INDEX4_SIZE_32_BIT));
+      w_emit(w, draw->instance_count);
+      w_emit(w, draw->count);
+   }
 }
 
 void
@@ -832,5 +1306,179 @@ tu5_hw_emit_sysmem_end(struct tu5_cs_writer *w, uint64_t ts_iova)
    w_event_write(w, PC_CCU_FLUSH_COLOR_TS, ts_iova);
    w_event_write(w, PC_CCU_FLUSH_DEPTH_TS, ts_iova);
    w_cache_flush_ts(w, ts_iova);
+   w_wfi(w);
+}
+
+/* ---- A530 2D Blit Engine (BLIT2D) matching fd5_blitter.c ---- */
+
+void
+tu5_hw_emit_blit2d_setup(struct tu5_cs_writer *w)
+{
+   w_pkt4(w, REG_A5XX_RB_RENDER_CNTL, 1);
+   w_emit(w, 0x00000008);
+   w_pkt4(w, REG_A5XX_RB_2D_BLIT_CNTL, 1);
+   w_emit(w, 0x86000000);
+   w_pkt4(w, REG_A5XX_GRAS_2D_BLIT_CNTL, 1);
+   w_emit(w, 0x86000000);
+   w_pkt4(w, REG_A5XX_UNKNOWN_2184, 1);
+   w_emit(w, 0x00000009);
+   w_pkt4(w, REG_A5XX_RB_CNTL, 1);
+   w_emit(w, A5XX_RB_CNTL_BYPASS);
+   w_pkt4(w, REG_A5XX_RB_MODE_CNTL, 1);
+   w_emit(w, 0x00000004);
+   w_pkt4(w, REG_A5XX_SP_MODE_CNTL, 1);
+   w_emit(w, 0x0000000c);
+   w_pkt4(w, REG_A5XX_TPL1_MODE_CNTL, 1);
+   w_emit(w, 0x00000344);
+   w_pkt4(w, REG_A5XX_HLSQ_MODE_CNTL, 1);
+   w_emit(w, 0x00000002);
+   w_pkt4(w, REG_A5XX_GRAS_CL_CNTL, 1);
+   w_emit(w, 0x00000181);
+}
+
+void
+tu5_hw_emit_blit2d_buf_chunk(struct tu5_cs_writer *w,
+                             uint64_t src_iova,
+                             uint64_t dst_iova,
+                             uint32_t size_bytes)
+{
+   assert(size_bytes > 0 && size_bytes <= (0x4000u - 0x40u));
+   uint32_t sshift = (uint32_t) (src_iova & 0x3fu);
+   uint32_t dshift = (uint32_t) (dst_iova & 0x3fu);
+   uint64_t sbase = src_iova & ~0x3full;
+   uint64_t dbase = dst_iova & ~0x3full;
+   uint32_t spitch = (sshift + size_bytes + 63u) & ~63u;
+   uint32_t dpitch = (dshift + size_bytes + 63u) & ~63u;
+
+   w_pkt7(w, CP_SET_RENDER_MODE, 1);
+   w_emit(w, CP_SET_RENDER_MODE_0_MODE(BLIT2D));
+
+   w_pkt4(w, REG_A5XX_RB_2D_SRC_INFO, 9);
+   w_emit(w, A5XX_RB_2D_SRC_INFO_COLOR_FORMAT(RB5_R8_UNORM) |
+                A5XX_RB_2D_SRC_INFO_TILE_MODE(TILE5_LINEAR) |
+                A5XX_RB_2D_SRC_INFO_COLOR_SWAP(WZYX));
+   w_emit_qw(w, sbase);
+   w_emit(w, A5XX_RB_2D_SRC_SIZE_PITCH(spitch) |
+                A5XX_RB_2D_SRC_SIZE_ARRAY_PITCH(128));
+   w_emit(w, 0); w_emit(w, 0); w_emit(w, 0); w_emit(w, 0); w_emit(w, 0);
+
+   w_pkt4(w, REG_A5XX_GRAS_2D_SRC_INFO, 1);
+   w_emit(w, A5XX_GRAS_2D_SRC_INFO_COLOR_FORMAT(RB5_R8_UNORM) |
+                A5XX_GRAS_2D_SRC_INFO_COLOR_SWAP(WZYX));
+
+   w_pkt4(w, REG_A5XX_RB_2D_DST_INFO, 9);
+   w_emit(w, A5XX_RB_2D_DST_INFO_COLOR_FORMAT(RB5_R8_UNORM) |
+                A5XX_RB_2D_DST_INFO_TILE_MODE(TILE5_LINEAR) |
+                A5XX_RB_2D_DST_INFO_COLOR_SWAP(WZYX));
+   w_emit_qw(w, dbase);
+   w_emit(w, A5XX_RB_2D_DST_SIZE_PITCH(dpitch) |
+                A5XX_RB_2D_DST_SIZE_ARRAY_PITCH(128));
+   w_emit(w, 0); w_emit(w, 0); w_emit(w, 0); w_emit(w, 0); w_emit(w, 0);
+
+   w_pkt4(w, REG_A5XX_GRAS_2D_DST_INFO, 1);
+   w_emit(w, A5XX_GRAS_2D_DST_INFO_COLOR_FORMAT(RB5_R8_UNORM) |
+                A5XX_GRAS_2D_DST_INFO_COLOR_SWAP(WZYX));
+
+   w_pkt7(w, CP_BLIT, 5);
+   w_emit(w, CP_BLIT_0_OP(BLIT_OP_COPY));
+   w_emit(w, CP_BLIT_1_SRC_X1(sshift) | CP_BLIT_1_SRC_Y1(0));
+   w_emit(w, CP_BLIT_2_SRC_X2(sshift + size_bytes - 1) | CP_BLIT_2_SRC_Y2(0));
+   w_emit(w, CP_BLIT_3_DST_X1(dshift) | CP_BLIT_3_DST_Y1(0));
+   w_emit(w, CP_BLIT_4_DST_X2(dshift + size_bytes - 1) | CP_BLIT_4_DST_Y2(0));
+
+   w_pkt7(w, CP_SET_RENDER_MODE, 1);
+   w_emit(w, CP_SET_RENDER_MODE_0_MODE(END2D));
+   w_wfi(w);
+}
+
+void
+tu5_hw_emit_blit2d_img(struct tu5_cs_writer *w,
+                       uint64_t src_iova,
+                       uint32_t src_pitch,
+                       uint32_t src_array_pitch,
+                       enum tu5_color_fmt src_fmt,
+                       uint32_t sx, uint32_t sy,
+                       uint64_t dst_iova,
+                       uint32_t dst_pitch,
+                       uint32_t dst_array_pitch,
+                       enum tu5_color_fmt dst_fmt,
+                       uint32_t dx, uint32_t dy,
+                       uint32_t width, uint32_t height)
+{
+   enum a5xx_color_fmt sfmt = tu5_fmt_to_rb(src_fmt);
+   enum a5xx_color_fmt dfmt = tu5_fmt_to_rb(dst_fmt);
+   enum a3xx_color_swap sswap = tu5_fmt_to_swap(src_fmt);
+   enum a3xx_color_swap dswap = tu5_fmt_to_swap(dst_fmt);
+
+   w_pkt7(w, CP_SET_RENDER_MODE, 1);
+   w_emit(w, CP_SET_RENDER_MODE_0_MODE(BLIT2D));
+
+   w_pkt4(w, REG_A5XX_RB_2D_SRC_INFO, 9);
+   w_emit(w, A5XX_RB_2D_SRC_INFO_COLOR_FORMAT(sfmt) |
+                A5XX_RB_2D_SRC_INFO_TILE_MODE(TILE5_LINEAR) |
+                A5XX_RB_2D_SRC_INFO_COLOR_SWAP(sswap));
+   w_emit_qw(w, src_iova);
+   w_emit(w, A5XX_RB_2D_SRC_SIZE_PITCH(src_pitch) |
+                A5XX_RB_2D_SRC_SIZE_ARRAY_PITCH(src_array_pitch));
+   w_emit(w, 0); w_emit(w, 0); w_emit(w, 0); w_emit(w, 0); w_emit(w, 0);
+
+   w_pkt4(w, REG_A5XX_GRAS_2D_SRC_INFO, 1);
+   w_emit(w, A5XX_GRAS_2D_SRC_INFO_COLOR_FORMAT(sfmt) |
+                A5XX_GRAS_2D_SRC_INFO_TILE_MODE(TILE5_LINEAR) |
+                A5XX_GRAS_2D_SRC_INFO_COLOR_SWAP(sswap));
+
+   w_pkt4(w, REG_A5XX_RB_2D_DST_INFO, 9);
+   w_emit(w, A5XX_RB_2D_DST_INFO_COLOR_FORMAT(dfmt) |
+                A5XX_RB_2D_DST_INFO_TILE_MODE(TILE5_LINEAR) |
+                A5XX_RB_2D_DST_INFO_COLOR_SWAP(dswap));
+   w_emit_qw(w, dst_iova);
+   w_emit(w, A5XX_RB_2D_DST_SIZE_PITCH(dst_pitch) |
+                A5XX_RB_2D_DST_SIZE_ARRAY_PITCH(dst_array_pitch));
+   w_emit(w, 0); w_emit(w, 0); w_emit(w, 0); w_emit(w, 0); w_emit(w, 0);
+
+   w_pkt4(w, REG_A5XX_GRAS_2D_DST_INFO, 1);
+   w_emit(w, A5XX_GRAS_2D_DST_INFO_COLOR_FORMAT(dfmt) |
+                A5XX_GRAS_2D_DST_INFO_TILE_MODE(TILE5_LINEAR) |
+                A5XX_GRAS_2D_DST_INFO_COLOR_SWAP(dswap));
+
+   w_pkt7(w, CP_BLIT, 5);
+   w_emit(w, CP_BLIT_0_OP(BLIT_OP_COPY));
+   w_emit(w, CP_BLIT_1_SRC_X1(sx) | CP_BLIT_1_SRC_Y1(sy));
+   w_emit(w, CP_BLIT_2_SRC_X2(sx + width - 1) | CP_BLIT_2_SRC_Y2(sy + height - 1));
+   w_emit(w, CP_BLIT_3_DST_X1(dx) | CP_BLIT_3_DST_Y1(dy));
+   w_emit(w, CP_BLIT_4_DST_X2(dx + width - 1) | CP_BLIT_4_DST_Y2(dy + height - 1));
+
+   w_pkt7(w, CP_SET_RENDER_MODE, 1);
+   w_emit(w, CP_SET_RENDER_MODE_0_MODE(END2D));
+   w_wfi(w);
+}
+
+void
+tu5_hw_emit_blit2d_fini(struct tu5_cs_writer *w, uint64_t ts_iova)
+{
+   /* Return CP from END2D back to BYPASS before subsequent 3D/compute work. */
+   w_pkt7(w, CP_SET_RENDER_MODE, 5);
+   w_emit(w, CP_SET_RENDER_MODE_0_MODE(BYPASS));
+   w_emit(w, 0x00000000);
+   w_emit(w, 0x00000000);
+   w_emit(w, 0x00000000);
+   w_emit(w, 0x00000000);
+
+   /* Restore 3D/compute mode registers clobbered by BLIT2D setup */
+   w_pkt4(w, REG_A5XX_RB_MODE_CNTL, 1);
+   w_emit(w, 0x00000044);
+   w_pkt4(w, REG_A5XX_SP_MODE_CNTL, 1);
+   w_emit(w, 0x0000001e);
+   w_pkt4(w, REG_A5XX_TPL1_MODE_CNTL, 1);
+   w_emit(w, 0x00000544);
+   w_pkt4(w, REG_A5XX_HLSQ_MODE_CNTL, 1);
+   w_emit(w, 0x00000001);
+   w_pkt4(w, REG_A5XX_GRAS_CL_CNTL, 1);
+   w_emit(w, 0x00000000);
+   w_pkt4(w, REG_A5XX_RB_RENDER_CNTL, 1);
+   w_emit(w, 0x00000008);
+
+   w_cache_flush_ts(w, ts_iova);
+   w_uche_invalidate(w);
    w_wfi(w);
 }
