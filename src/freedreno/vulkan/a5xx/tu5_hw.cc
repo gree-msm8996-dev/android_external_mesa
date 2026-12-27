@@ -13,6 +13,7 @@
 
 #include "tu5_hw.h"
 
+#include "util/format/u_format.h"
 #include "util/half_float.h"
 #include "util/u_math.h"
 #include "adreno_common.xml.h"
@@ -98,57 +99,365 @@ w_cache_flush_ts(struct tu5_cs_writer *w, uint64_t ts_iova)
    w_event_write(w, CACHE_FLUSH_TS, ts_iova);
 }
 
-/* ---- Enum translation helpers ---- */
+/* ---- Authoritative A5xx hardware format table (from fd5_format.c) ---- */
 
-static enum a5xx_color_fmt
-tu5_fmt_to_rb(enum tu5_color_fmt fmt)
-{
-   switch (fmt) {
-   case TU5_FMT_R8_UNORM:
-      return RB5_R8_UNORM;
-   case TU5_FMT_R8G8B8A8_UNORM:
-   case TU5_FMT_B8G8R8A8_UNORM:
-   case TU5_FMT_R8G8B8A8_SRGB:
-   case TU5_FMT_B8G8R8A8_SRGB:
-   default:
-      return RB5_R8G8B8A8_UNORM;
-   }
-}
+struct tu5_hw_fmt_entry {
+   bool present;
+   enum a5xx_vtx_fmt vtx;
+   enum a5xx_tex_fmt tex;
+   enum a5xx_color_fmt rb;
+   enum a3xx_color_swap swap;
+};
 
-static enum a5xx_tex_fmt
-tu5_fmt_to_tfmt(enum tu5_color_fmt fmt)
+static struct tu5_hw_fmt_entry
+tu5_lookup_fmt(enum pipe_format pfmt)
 {
-   switch (fmt) {
-   case TU5_FMT_R8_UNORM:
-      return TFMT5_8_UNORM;
-   case TU5_FMT_R8G8B8A8_UNORM:
-   case TU5_FMT_B8G8R8A8_UNORM:
-   case TU5_FMT_R8G8B8A8_SRGB:
-   case TU5_FMT_B8G8R8A8_SRGB:
+   switch (pfmt) {
+   case PIPE_FORMAT_R8_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_UNORM, TFMT5_8_UNORM, RB5_R8_UNORM, WZYX };
+   case PIPE_FORMAT_R8_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_8_UNORM, RB5_R8_UNORM, WZYX };
+   case PIPE_FORMAT_R8_SNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_SNORM, TFMT5_8_SNORM, RB5_R8_SNORM, WZYX };
+   case PIPE_FORMAT_R8_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_UINT, TFMT5_8_UINT, RB5_R8_UINT, WZYX };
+   case PIPE_FORMAT_R8_SINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_SINT, TFMT5_8_SINT, RB5_R8_SINT, WZYX };
+   case PIPE_FORMAT_R8_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R8_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_S8_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_8_UINT, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_UNORM, TFMT5_16_UNORM, RB5_R16_UNORM, WZYX };
+   case PIPE_FORMAT_R16_SNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_SNORM, TFMT5_16_SNORM, RB5_R16_SNORM, WZYX };
+   case PIPE_FORMAT_R16_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_UINT, TFMT5_16_UINT, RB5_R16_UINT, WZYX };
+   case PIPE_FORMAT_R16_SINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_SINT, TFMT5_16_SINT, RB5_R16_SINT, WZYX };
+   case PIPE_FORMAT_R16_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16_FLOAT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_FLOAT, TFMT5_16_FLOAT, RB5_R16_FLOAT, WZYX };
+   case PIPE_FORMAT_Z16_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_16_UNORM, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R8G8_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_UNORM, TFMT5_8_8_UNORM, RB5_R8G8_UNORM, WZYX };
+   case PIPE_FORMAT_R8G8_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_8_8_UNORM, RB5_R8G8_UNORM, WZYX };
+   case PIPE_FORMAT_R8G8_SNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_SNORM, TFMT5_8_8_SNORM, RB5_R8G8_SNORM, WZYX };
+   case PIPE_FORMAT_R8G8_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_UINT, TFMT5_8_8_UINT, RB5_R8G8_UINT, WZYX };
+   case PIPE_FORMAT_R8G8_SINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_SINT, TFMT5_8_8_SINT, RB5_R8G8_SINT, WZYX };
+   case PIPE_FORMAT_R8G8_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R8G8_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_B5G6R5_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_5_6_5_UNORM, RB5_R5G6B5_UNORM, WXYZ };
+   case PIPE_FORMAT_B5G5R5A1_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_5_5_5_1_UNORM, RB5_R5G5B5A1_UNORM, WXYZ };
+   case PIPE_FORMAT_B4G4R4A4_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_4_4_4_4_UNORM, RB5_R4G4B4A4_UNORM, WXYZ };
+   case PIPE_FORMAT_R8G8B8_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_UNORM, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R8G8B8_SNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_SNORM, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R8G8B8_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R8G8B8_SINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R8G8B8_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R8G8B8_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R32_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_UINT, TFMT5_32_UINT, RB5_R32_UINT, WZYX };
+   case PIPE_FORMAT_R32_SINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_SINT, TFMT5_32_SINT, RB5_R32_SINT, WZYX };
+   case PIPE_FORMAT_R32_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R32_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R32_FLOAT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_FLOAT, TFMT5_32_FLOAT, RB5_R32_FLOAT, WZYX };
+   case PIPE_FORMAT_R16G16_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_UNORM, TFMT5_16_16_UNORM, RB5_R16G16_UNORM, WZYX };
+   case PIPE_FORMAT_R16G16_SNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_SNORM, TFMT5_16_16_SNORM, RB5_R16G16_SNORM, WZYX };
+   case PIPE_FORMAT_R16G16_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_UINT, TFMT5_16_16_UINT, RB5_R16G16_UINT, WZYX };
+   case PIPE_FORMAT_R16G16_SINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_SINT, TFMT5_16_16_SINT, RB5_R16G16_SINT, WZYX };
+   case PIPE_FORMAT_R16G16_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_UINT, TFMT5_16_16_UINT, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16G16_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_SINT, TFMT5_16_16_SINT, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16G16_FLOAT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_FLOAT, TFMT5_16_16_FLOAT, RB5_R16G16_FLOAT, WZYX };
+   case PIPE_FORMAT_R8G8B8A8_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_8_UNORM, TFMT5_8_8_8_8_UNORM, RB5_R8G8B8A8_UNORM, WZYX };
+   case PIPE_FORMAT_R8G8B8A8_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_8_8_8_8_UNORM, RB5_R8G8B8A8_UNORM, WZYX };
+   case PIPE_FORMAT_R8G8B8A8_SNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_8_SNORM, TFMT5_8_8_8_8_SNORM, RB5_R8G8B8A8_SNORM, WZYX };
+   case PIPE_FORMAT_R8G8B8A8_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_8_UINT, TFMT5_8_8_8_8_UINT, RB5_R8G8B8A8_UINT, WZYX };
+   case PIPE_FORMAT_R8G8B8A8_SINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_8_SINT, TFMT5_8_8_8_8_SINT, RB5_R8G8B8A8_SINT, WZYX };
+   case PIPE_FORMAT_R8G8B8A8_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_8_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R8G8B8A8_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_8_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_B8G8R8A8_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_8_UNORM, TFMT5_8_8_8_8_UNORM, RB5_R8G8B8A8_UNORM, WXYZ };
+   case PIPE_FORMAT_B8G8R8A8_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_8_UNORM, TFMT5_8_8_8_8_UNORM, RB5_R8G8B8A8_UNORM, WXYZ };
+   case PIPE_FORMAT_A8B8G8R8_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_8_UNORM, TFMT5_8_8_8_8_UNORM, RB5_R8G8B8A8_UNORM, XYZW };
+   case PIPE_FORMAT_A8B8G8R8_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_8_8_8_8_UNORM, RB5_R8G8B8A8_UNORM, XYZW };
+   case PIPE_FORMAT_A8R8G8B8_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_8_8_8_8_UNORM, TFMT5_8_8_8_8_UNORM, RB5_R8G8B8A8_UNORM, ZYXW };
+   case PIPE_FORMAT_A8R8G8B8_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_8_8_8_8_UNORM, RB5_R8G8B8A8_UNORM, ZYXW };
+   case PIPE_FORMAT_R10G10B10A2_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_10_10_10_2_UNORM, TFMT5_10_10_10_2_UNORM, RB5_R10G10B10A2_UNORM, WZYX };
+   case PIPE_FORMAT_B10G10R10A2_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_10_10_10_2_UNORM, TFMT5_10_10_10_2_UNORM, RB5_R10G10B10A2_UNORM, WXYZ };
+   case PIPE_FORMAT_R10G10B10A2_SNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_10_10_10_2_SNORM, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_B10G10R10A2_SNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_10_10_10_2_SNORM, TFMT5_NONE, RB5_NONE, WXYZ };
+   case PIPE_FORMAT_R10G10B10A2_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_10_10_10_2_UINT, TFMT5_10_10_10_2_UINT, RB5_R10G10B10A2_UINT, WZYX };
+   case PIPE_FORMAT_B10G10R10A2_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_10_10_10_2_UINT, TFMT5_10_10_10_2_UINT, RB5_R10G10B10A2_UINT, WXYZ };
+   case PIPE_FORMAT_R10G10B10A2_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_10_10_10_2_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_B10G10R10A2_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_10_10_10_2_UINT, TFMT5_NONE, RB5_NONE, WXYZ };
+   case PIPE_FORMAT_R10G10B10A2_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_10_10_10_2_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_B10G10R10A2_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_10_10_10_2_SINT, TFMT5_NONE, RB5_NONE, WXYZ };
+   case PIPE_FORMAT_R11G11B10_FLOAT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_11_11_10_FLOAT, TFMT5_11_11_10_FLOAT, RB5_R11G11B10_FLOAT, WZYX };
+   case PIPE_FORMAT_R9G9B9E5_FLOAT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_9_9_9_E5_FLOAT, RB5_NONE, WZYX };
+   case PIPE_FORMAT_Z24X8_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_X8Z24_UNORM, RB5_NONE, WZYX };
+   case PIPE_FORMAT_Z24_UNORM_S8_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_X8Z24_UNORM, RB5_NONE, WZYX };
+   case PIPE_FORMAT_Z32_FLOAT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_32_FLOAT, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16G16B16_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_UNORM, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16G16B16_SNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_SNORM, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16G16B16_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16G16B16_SINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16G16B16_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16G16B16_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16G16B16_FLOAT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_FLOAT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16G16B16A16_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_16_UNORM, TFMT5_16_16_16_16_UNORM, RB5_R16G16B16A16_UNORM, WZYX };
+   case PIPE_FORMAT_R16G16B16A16_SNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_16_SNORM, TFMT5_16_16_16_16_SNORM, RB5_R16G16B16A16_SNORM, WZYX };
+   case PIPE_FORMAT_R16G16B16A16_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_16_UINT, TFMT5_16_16_16_16_UINT, RB5_R16G16B16A16_UINT, WZYX };
+   case PIPE_FORMAT_R16G16B16A16_SINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_16_SINT, TFMT5_16_16_16_16_SINT, RB5_R16G16B16A16_SINT, WZYX };
+   case PIPE_FORMAT_R16G16B16A16_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_16_UINT, TFMT5_16_16_16_16_UINT, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16G16B16A16_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_16_SINT, TFMT5_16_16_16_16_SINT, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R16G16B16A16_FLOAT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_16_16_16_16_FLOAT, TFMT5_16_16_16_16_FLOAT, RB5_R16G16B16A16_FLOAT, WZYX };
+   case PIPE_FORMAT_R32G32_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_UINT, TFMT5_32_32_UINT, RB5_R32G32_UINT, WZYX };
+   case PIPE_FORMAT_R32G32_SINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_SINT, TFMT5_32_32_SINT, RB5_R32G32_SINT, WZYX };
+   case PIPE_FORMAT_R32G32_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R32G32_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R32G32_FLOAT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_FLOAT, TFMT5_32_32_FLOAT, RB5_R32G32_FLOAT, WZYX };
+   case PIPE_FORMAT_R32G32B32_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_32_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R32G32B32_SINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_32_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R32G32B32_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_32_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R32G32B32_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_32_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R32G32B32_FLOAT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_32_FLOAT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R32G32B32A32_UINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_32_32_UINT, TFMT5_32_32_32_32_UINT, RB5_R32G32B32A32_UINT, WZYX };
+   case PIPE_FORMAT_R32G32B32A32_SINT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_32_32_SINT, TFMT5_32_32_32_32_SINT, RB5_R32G32B32A32_SINT, WZYX };
+   case PIPE_FORMAT_R32G32B32A32_USCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_32_32_UINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R32G32B32A32_SSCALED:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_32_32_SINT, TFMT5_NONE, RB5_NONE, WZYX };
+   case PIPE_FORMAT_R32G32B32A32_FLOAT:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_32_32_32_32_FLOAT, TFMT5_32_32_32_32_FLOAT, RB5_R32G32B32A32_FLOAT, WZYX };
+   case PIPE_FORMAT_ETC2_RGB8:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ETC2_RGB8, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ETC2_SRGB8:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ETC2_RGB8, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ETC2_RGB8A1:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ETC2_RGB8A1, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ETC2_SRGB8A1:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ETC2_RGB8A1, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ETC2_RGBA8:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ETC2_RGBA8, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ETC2_SRGBA8:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ETC2_RGBA8, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ETC2_R11_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ETC2_R11_UNORM, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ETC2_R11_SNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ETC2_R11_SNORM, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ETC2_RG11_UNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ETC2_RG11_UNORM, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ETC2_RG11_SNORM:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ETC2_RG11_SNORM, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_4x4:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_4x4, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_5x4:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_5x4, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_5x5:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_5x5, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_6x5:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_6x5, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_6x6:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_6x6, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_8x5:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_8x5, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_8x6:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_8x6, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_8x8:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_8x8, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_10x5:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_10x5, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_10x6:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_10x6, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_10x8:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_10x8, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_10x10:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_10x10, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_12x10:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_12x10, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_12x12:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_12x12, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_4x4_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_4x4, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_5x4_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_5x4, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_5x5_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_5x5, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_6x5_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_6x5, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_6x6_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_6x6, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_8x5_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_8x5, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_8x6_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_8x6, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_8x8_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_8x8, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_10x5_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_10x5, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_10x6_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_10x6, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_10x8_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_10x8, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_10x10_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_10x10, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_12x10_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_12x10, RB5_NONE, WZYX };
+   case PIPE_FORMAT_ASTC_12x12_SRGB:
+      return (struct tu5_hw_fmt_entry) { true, VFMT5_NONE, TFMT5_ASTC_12x12, RB5_NONE, WZYX };
    default:
-      return TFMT5_8_8_8_8_UNORM;
+      return (struct tu5_hw_fmt_entry) { false, VFMT5_NONE, TFMT5_NONE, RB5_NONE, WZYX };
    }
 }
 
 static enum a3xx_color_swap
-tu5_fmt_to_swap(enum tu5_color_fmt fmt)
+tu5_pfmt_to_swap(enum pipe_format pfmt)
 {
-   switch (fmt) {
-   case TU5_FMT_B8G8R8A8_UNORM:
-   case TU5_FMT_B8G8R8A8_SRGB:
-      return WXYZ;
-   case TU5_FMT_R8_UNORM:
-   case TU5_FMT_R8G8B8A8_UNORM:
-   case TU5_FMT_R8G8B8A8_SRGB:
-   default:
-      return WZYX;
+   struct tu5_hw_fmt_entry e = tu5_lookup_fmt(pfmt);
+   return e.present ? e.swap : WZYX;
+}
+
+static enum a5xx_color_fmt
+tu5_pfmt_to_rb(enum pipe_format pfmt)
+{
+   struct tu5_hw_fmt_entry e = tu5_lookup_fmt(pfmt);
+   return e.present ? e.rb : RB5_NONE;
+}
+
+static enum a5xx_tex_fmt
+tu5_pfmt_to_tfmt(enum pipe_format pfmt)
+{
+   struct tu5_hw_fmt_entry e = tu5_lookup_fmt(pfmt);
+   return e.present ? e.tex : TFMT5_NONE;
+}
+
+static enum a5xx_vtx_fmt
+tu5_pfmt_to_vfmt(enum pipe_format pfmt)
+{
+   struct tu5_hw_fmt_entry e = tu5_lookup_fmt(pfmt);
+   return e.present ? e.vtx : VFMT5_NONE;
+}
+
+static enum tu5_color_swap
+tu5_hw_swap_to_enum(enum a3xx_color_swap s)
+{
+   switch (s) {
+   case WXYZ: return TU5_SWAP_WXYZ;
+   case ZYXW: return TU5_SWAP_ZYXW;
+   case XYZW: return TU5_SWAP_XYZW;
+   case WZYX:
+   default:   return TU5_SWAP_WZYX;
    }
 }
 
-static bool
-tu5_fmt_is_srgb(enum tu5_color_fmt fmt)
+bool
+tu5_hw_get_fmt_caps(enum pipe_format pfmt, struct tu5_hw_fmt_caps *out)
 {
-   return fmt == TU5_FMT_R8G8B8A8_SRGB || fmt == TU5_FMT_B8G8R8A8_SRGB;
+   memset(out, 0, sizeof(*out));
+   if (pfmt == PIPE_FORMAT_NONE)
+      return false;
+   struct tu5_hw_fmt_entry e = tu5_lookup_fmt(pfmt);
+   if (!e.present)
+      return false;
+
+   out->has_vtx = (e.vtx != VFMT5_NONE);
+   out->has_tex = (e.tex != TFMT5_NONE);
+   out->has_rb = (e.rb != RB5_NONE);
+   out->is_srgb = util_format_is_srgb(pfmt);
+   out->is_depth = util_format_has_depth(util_format_description(pfmt));
+   out->is_stencil = util_format_has_stencil(util_format_description(pfmt));
+   out->is_compressed = util_format_is_compressed(pfmt);
+   out->is_sint = util_format_is_pure_sint(pfmt);
+   out->is_uint = util_format_is_pure_uint(pfmt);
+   out->is_int = out->is_sint || out->is_uint;
+   out->swap = (uint8_t) tu5_hw_swap_to_enum(e.swap);
+   return true;
 }
 
 static enum a5xx_depth_format
@@ -164,27 +473,6 @@ tu5_dfmt_to_hw(enum tu5_depth_fmt fmt)
    case TU5_DFMT_NONE:
    default:
       return DEPTH5_NONE;
-   }
-}
-
-static enum a5xx_vtx_fmt
-tu5_vfmt_to_hw(enum tu5_vtx_fmt fmt)
-{
-   switch (fmt) {
-   case TU5_VFMT_R32_FLOAT:
-      return VFMT5_32_FLOAT;
-   case TU5_VFMT_R32G32_FLOAT:
-      return VFMT5_32_32_FLOAT;
-   case TU5_VFMT_R32G32B32_FLOAT:
-      return VFMT5_32_32_32_FLOAT;
-   case TU5_VFMT_R32G32B32A32_FLOAT:
-      return VFMT5_32_32_32_32_FLOAT;
-   case TU5_VFMT_R8G8B8A8_UNORM:
-      return VFMT5_8_8_8_8_UNORM;
-   case TU5_VFMT_R32_UINT:
-      return VFMT5_32_UINT;
-   default:
-      return VFMT5_32_32_32_32_FLOAT;
    }
 }
 
@@ -260,10 +548,47 @@ tu5_bo_to_hw(enum tu5_blend_op op)
    }
 }
 
-static enum a5xx_tex_filter
-tu5_filter_to_hw(enum tu5_tex_filter f)
+static enum a3xx_rop_code
+tu5_rop_to_hw(enum tu5_logic_op op)
 {
-   return f == TU5_FILTER_LINEAR ? A5XX_TEX_LINEAR : A5XX_TEX_NEAREST;
+   switch (op) {
+   case TU5_ROP_CLEAR:         return ROP_CLEAR;
+   case TU5_ROP_NOR:           return ROP_NOR;
+   case TU5_ROP_AND_INVERTED:  return ROP_AND_INVERTED;
+   case TU5_ROP_COPY_INVERTED: return ROP_COPY_INVERTED;
+   case TU5_ROP_AND_REVERSE:   return ROP_AND_REVERSE;
+   case TU5_ROP_INVERT:        return ROP_INVERT;
+   case TU5_ROP_XOR:           return ROP_XOR;
+   case TU5_ROP_NAND:          return ROP_NAND;
+   case TU5_ROP_AND:           return ROP_AND;
+   case TU5_ROP_EQUIV:         return ROP_EQUIV;
+   case TU5_ROP_NOOP:          return ROP_NOOP;
+   case TU5_ROP_OR_INVERTED:   return ROP_OR_INVERTED;
+   case TU5_ROP_OR_REVERSE:    return ROP_OR_REVERSE;
+   case TU5_ROP_OR:            return ROP_OR;
+   case TU5_ROP_SET:           return ROP_SET;
+   case TU5_ROP_COPY:
+   default:                    return ROP_COPY;
+   }
+}
+
+static enum adreno_pa_su_sc_draw
+tu5_poly_to_hw(enum tu5_poly_mode m)
+{
+   switch (m) {
+   case TU5_POLY_POINT: return PC_DRAW_POINTS;
+   case TU5_POLY_LINE:  return PC_DRAW_LINES;
+   case TU5_POLY_FILL:
+   default:             return PC_DRAW_TRIANGLES;
+   }
+}
+
+static enum a5xx_tex_filter
+tu5_filter_to_hw(enum tu5_tex_filter f, bool aniso)
+{
+   if (f == TU5_FILTER_LINEAR)
+      return aniso ? A5XX_TEX_ANISO : A5XX_TEX_LINEAR;
+   return A5XX_TEX_NEAREST;
 }
 
 static enum a5xx_tex_clamp
@@ -393,10 +718,16 @@ w_load_textures(struct tu5_cs_writer *w,
          const struct tu5_sampler_desc *s = &samps[i];
          float min_lod = s->mip_linear ? s->min_lod : MIN2(s->min_lod, 0.125f);
          float max_lod = s->mip_linear ? s->max_lod : MIN2(s->max_lod, 0.125f);
+         unsigned aniso = 0;
+         if (s->aniso_enable && s->max_anisotropy >= 2.0f) {
+            unsigned a = (unsigned) s->max_anisotropy;
+            aniso = util_last_bit(MIN2(a >> 1, 8u));
+         }
          uint32_t samp0 =
             (s->mip_linear ? A5XX_TEX_SAMP_0_MIPFILTER_LINEAR_NEAR : 0) |
-            A5XX_TEX_SAMP_0_XY_MAG(tu5_filter_to_hw(s->mag_filter)) |
-            A5XX_TEX_SAMP_0_XY_MIN(tu5_filter_to_hw(s->min_filter)) |
+            A5XX_TEX_SAMP_0_XY_MAG(tu5_filter_to_hw(s->mag_filter, aniso != 0)) |
+            A5XX_TEX_SAMP_0_XY_MIN(tu5_filter_to_hw(s->min_filter, aniso != 0)) |
+            A5XX_TEX_SAMP_0_ANISO((enum a5xx_tex_aniso) aniso) |
             A5XX_TEX_SAMP_0_WRAP_S(tu5_wrap_to_hw(s->wrap_s)) |
             A5XX_TEX_SAMP_0_WRAP_T(tu5_wrap_to_hw(s->wrap_t)) |
             A5XX_TEX_SAMP_0_WRAP_R(tu5_wrap_to_hw(s->wrap_r)) |
@@ -432,15 +763,15 @@ w_load_textures(struct tu5_cs_writer *w,
          }
          uint32_t tc0 =
             A5XX_TEX_CONST_0_TILE_MODE(TILE5_LINEAR) |
-            A5XX_TEX_CONST_0_FMT(tu5_fmt_to_tfmt(t->fmt)) |
-            A5XX_TEX_CONST_0_SWAP(tu5_fmt_to_swap(t->fmt)) |
+            A5XX_TEX_CONST_0_FMT(tu5_pfmt_to_tfmt(t->fmt)) |
+            A5XX_TEX_CONST_0_SWAP(tu5_pfmt_to_swap(t->fmt)) |
             A5XX_TEX_CONST_0_SAMPLES(MSAA_ONE) |
             A5XX_TEX_CONST_0_MIPLVLS(t->miplevels ? (t->miplevels - 1) : 0) |
             A5XX_TEX_CONST_0_SWIZ_X(tu5_swiz_to_hw(t->swiz[0])) |
             A5XX_TEX_CONST_0_SWIZ_Y(tu5_swiz_to_hw(t->swiz[1])) |
             A5XX_TEX_CONST_0_SWIZ_Z(tu5_swiz_to_hw(t->swiz[2])) |
             A5XX_TEX_CONST_0_SWIZ_W(tu5_swiz_to_hw(t->swiz[3])) |
-            (tu5_fmt_is_srgb(t->fmt) ? A5XX_TEX_CONST_0_SRGB : 0);
+            (util_format_is_srgb(t->fmt) ? A5XX_TEX_CONST_0_SRGB : 0);
          uint32_t tc1 = A5XX_TEX_CONST_1_WIDTH(t->width) |
                         A5XX_TEX_CONST_1_HEIGHT(t->height);
          uint32_t tc2 = A5XX_TEX_CONST_2_PITCHALIGN(t->pitchalign) |
@@ -652,7 +983,8 @@ void
 tu5_hw_emit_sysmem_begin(struct tu5_cs_writer *w,
                          uint32_t fb_w,
                          uint32_t fb_h,
-                         const struct tu5_mrt_desc *mrt0,
+                         const struct tu5_mrt_desc *mrts,
+                         uint32_t mrt_cnt,
                          const struct tu5_zs_desc *zs)
 {
    /* Match fd5_gmem.c fd5_emit_sysmem_prep() and over.txt */
@@ -739,23 +1071,28 @@ tu5_hw_emit_sysmem_begin(struct tu5_cs_writer *w,
    w_pkt4(w, REG_A5XX_GRAS_LRZ_CNTL, 1);
    w_emit(w, 0x00000000);
 
-   /* MRT 0 linear color attachment, MRT 1..7 disabled */
+   /* MRT 0..7 linear color attachments */
    for (uint32_t i = 0; i < 8; i++) {
       w_pkt4(w, REG_A5XX_RB_MRT_BUF_INFO(i), 5);
-      if (i == 0 && mrt0) {
-         bool srgb = tu5_fmt_is_srgb(mrt0->fmt);
-         enum a5xx_color_fmt rbfmt = tu5_fmt_to_rb(mrt0->fmt);
-         enum a3xx_color_swap swap = tu5_fmt_to_swap(mrt0->fmt);
+      if (mrts && i < mrt_cnt && mrts[i].valid && mrts[i].iova != 0) {
+         enum pipe_format pf = mrts[i].fmt;
+         bool srgb = util_format_is_srgb(pf);
+         bool sint = util_format_is_pure_sint(pf);
+         bool uint_fmt = util_format_is_pure_uint(pf);
+         enum a5xx_color_fmt rbfmt = tu5_pfmt_to_rb(pf);
+         enum a3xx_color_swap swap = tu5_pfmt_to_swap(pf);
          w_emit(w, A5XX_RB_MRT_BUF_INFO_COLOR_FORMAT(rbfmt) |
                       A5XX_RB_MRT_BUF_INFO_COLOR_TILE_MODE(TILE5_LINEAR) |
                       A5XX_RB_MRT_BUF_INFO_COLOR_SWAP(swap) |
                       (srgb ? A5XX_RB_MRT_BUF_INFO_COLOR_SRGB : 0));
-         w_emit(w, A5XX_RB_MRT_PITCH(mrt0->pitch));
-         w_emit(w, A5XX_RB_MRT_ARRAY_PITCH(mrt0->array_pitch));
-         w_emit_qw(w, mrt0->iova);
+         w_emit(w, A5XX_RB_MRT_PITCH(mrts[i].pitch));
+         w_emit(w, A5XX_RB_MRT_ARRAY_PITCH(mrts[i].array_pitch));
+         w_emit_qw(w, mrts[i].iova);
 
-         w_pkt4(w, REG_A5XX_SP_FS_MRT_REG(0), 1);
+         w_pkt4(w, REG_A5XX_SP_FS_MRT_REG(i), 1);
          w_emit(w, A5XX_SP_FS_MRT_REG_COLOR_FORMAT(rbfmt) |
+                      (sint ? A5XX_SP_FS_MRT_REG_COLOR_SINT : 0) |
+                      (uint_fmt ? A5XX_SP_FS_MRT_REG_COLOR_UINT : 0) |
                       (srgb ? A5XX_SP_FS_MRT_REG_COLOR_SRGB : 0));
       } else {
          w_emit(w, 0x00000000);
@@ -786,14 +1123,14 @@ tu5_hw_emit_sysmem_begin(struct tu5_cs_writer *w,
 
 void
 tu5_hw_emit_sysmem_clear(struct tu5_cs_writer *w,
-                         bool clear_color,
-                         uint32_t packed_color,
+                         uint32_t clear_color_mask,
+                         const uint32_t packed_colors[8][4],
                          bool clear_depth,
                          bool clear_stencil,
                          uint32_t packed_zs,
                          uint64_t ts_iova)
 {
-   if (!clear_color && !clear_depth && !clear_stencil)
+   if (!clear_color_mask && !clear_depth && !clear_stencil)
       return;
 
    /* Match fd5_draw.c fd5_clear() */
@@ -802,19 +1139,21 @@ tu5_hw_emit_sysmem_clear(struct tu5_cs_writer *w,
    w_pkt4(w, REG_A5XX_GRAS_SC_CNTL, 1);
    w_emit(w, 0x00000008);
 
-   if (clear_color) {
+   for (uint32_t i = 0; i < 8; i++) {
+      if (!(clear_color_mask & (1u << i)))
+         continue;
       w_pkt4(w, REG_A5XX_RB_BLIT_CNTL, 1);
-      w_emit(w, A5XX_RB_BLIT_CNTL_BUF(BLIT_MRT0));
+      w_emit(w, A5XX_RB_BLIT_CNTL_BUF((enum a5xx_blit_buf) (BLIT_MRT0 + i)));
 
       w_pkt4(w, REG_A5XX_RB_CLEAR_CNTL, 1);
       w_emit(w, A5XX_RB_CLEAR_CNTL_FAST_CLEAR |
                    A5XX_RB_CLEAR_CNTL_MASK(0xf));
 
       w_pkt4(w, REG_A5XX_RB_CLEAR_COLOR_DW0, 4);
-      w_emit(w, packed_color);
-      w_emit(w, 0x00000000);
-      w_emit(w, 0x00000000);
-      w_emit(w, 0x00000000);
+      w_emit(w, packed_colors[i][0]);
+      w_emit(w, packed_colors[i][1]);
+      w_emit(w, packed_colors[i][2]);
+      w_emit(w, packed_colors[i][3]);
 
       w_event_write(w, BLIT, ts_iova);
    }
@@ -889,24 +1228,39 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
    w_pkt4(w, REG_A5XX_GRAS_CL_CNTL, 1);
    w_emit(w, 0x00000000);
 
-   uint32_t su_cntl = A5XX_GRAS_SU_CNTL_LINEHALFWIDTH(0.5f);
+   float lw = prog->rast.line_width > 0.0f ? prog->rast.line_width : 1.0f;
+   lw = CLAMP(lw, 1.0f, 127.5f);
+   uint32_t su_cntl = A5XX_GRAS_SU_CNTL_LINEHALFWIDTH(lw * 0.5f);
    if (prog->rast.cull_mode == TU5_CULL_FRONT || prog->rast.cull_mode == TU5_CULL_BOTH)
       su_cntl |= A5XX_GRAS_SU_CNTL_CULL_FRONT;
    if (prog->rast.cull_mode == TU5_CULL_BACK || prog->rast.cull_mode == TU5_CULL_BOTH)
       su_cntl |= A5XX_GRAS_SU_CNTL_CULL_BACK;
    if (prog->rast.front_cw)
       su_cntl |= A5XX_GRAS_SU_CNTL_FRONT_CW;
+   if (prog->rast.depth_bias_enable)
+      su_cntl |= A5XX_GRAS_SU_CNTL_POLY_OFFSET;
    w_pkt4(w, REG_A5XX_GRAS_SU_CNTL, 1);
    w_emit(w, su_cntl);
 
+   w_pkt4(w, REG_A5XX_GRAS_SU_POLY_OFFSET_SCALE, 3);
+   w_emit(w, fui(prog->rast.depth_bias_enable ? prog->rast.depth_bias_slope : 0.0f));
+   w_emit(w, fui(prog->rast.depth_bias_enable ? prog->rast.depth_bias_constant : 0.0f));
+   w_emit(w, fui(prog->rast.depth_bias_enable ? prog->rast.depth_bias_clamp : 0.0f));
+
+   float psize_max = prog->vs_writes_psize ? 4092.0f : 1.0f;
    w_pkt4(w, REG_A5XX_GRAS_SU_POINT_MINMAX, 2);
    w_emit(w, A5XX_GRAS_SU_POINT_MINMAX_MIN(1.0f) |
-                A5XX_GRAS_SU_POINT_MINMAX_MAX(1.0f));
+                A5XX_GRAS_SU_POINT_MINMAX_MAX(psize_max));
    w_emit(w, A5XX_GRAS_SU_POINT_SIZE(1.0f));
    w_pkt4(w, REG_A5XX_GRAS_SU_CONSERVATIVE_RAS_CNTL, 1);
    w_emit(w, 0x00000000);
+   enum adreno_pa_su_sc_draw ptype = tu5_poly_to_hw(prog->rast.poly_mode);
+   uint32_t pc_rast = A5XX_PC_RASTER_CNTL_POLYMODE_FRONT_PTYPE(ptype) |
+                      A5XX_PC_RASTER_CNTL_POLYMODE_BACK_PTYPE(ptype);
+   if (prog->rast.poly_mode != TU5_POLY_FILL)
+      pc_rast |= A5XX_PC_RASTER_CNTL_POLYMODE_ENABLE;
    w_pkt4(w, REG_A5XX_PC_RASTER_CNTL, 1);
-   w_emit(w, 0x00000012);
+   w_emit(w, pc_rast);
 
    /* Depth state */
    uint32_t depth_cntl = A5XX_RB_DEPTH_CNTL_ZFUNC(tu5_cmp_to_hw(prog->zsa.depth_op));
@@ -921,27 +1275,37 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
    w_pkt4(w, REG_A5XX_GRAS_SU_DEPTH_PLANE_CNTL, 1);
    w_emit(w, 0x00000000);
 
-   /* Blend state */
+   /* Blend state (up to 8 MRTs, independentBlend, logicOp) */
    const struct tu5_blend_state *bl = &prog->blend;
-   uint32_t mrt_ctrl = A5XX_RB_MRT_CONTROL_ROP_CODE(ROP_COPY) |
-                       A5XX_RB_MRT_CONTROL_COMPONENT_ENABLE(bl->write_mask & 0xf);
-   uint32_t mrt_blend = 0;
-   if (bl->enable) {
-      mrt_ctrl |= A5XX_RB_MRT_CONTROL_BLEND | A5XX_RB_MRT_CONTROL_BLEND2;
-      mrt_blend =
-         A5XX_RB_MRT_BLEND_CONTROL_RGB_SRC_FACTOR(tu5_bf_to_hw(bl->src_rgb)) |
-         A5XX_RB_MRT_BLEND_CONTROL_RGB_BLEND_OPCODE(tu5_bo_to_hw(bl->op_rgb)) |
-         A5XX_RB_MRT_BLEND_CONTROL_RGB_DEST_FACTOR(tu5_bf_to_hw(bl->dst_rgb)) |
-         A5XX_RB_MRT_BLEND_CONTROL_ALPHA_SRC_FACTOR(tu5_bf_to_hw(bl->src_alpha)) |
-         A5XX_RB_MRT_BLEND_CONTROL_ALPHA_BLEND_OPCODE(tu5_bo_to_hw(bl->op_alpha)) |
-         A5XX_RB_MRT_BLEND_CONTROL_ALPHA_DEST_FACTOR(tu5_bf_to_hw(bl->dst_alpha));
+   enum a3xx_rop_code rop = bl->logic_op_enable ? tu5_rop_to_hw(bl->logic_op) : ROP_COPY;
+   uint32_t num_rts = prog->num_rts ? MIN2(prog->num_rts, 8u) : 1u;
+   uint32_t blend_mask = 0;
+   for (uint32_t i = 0; i < 8; i++) {
+      const struct tu5_mrt_blend_state *m =
+         bl->independent_blend ? &bl->mrt[i] : &bl->mrt[0];
+      uint32_t mrt_ctrl = A5XX_RB_MRT_CONTROL_ROP_CODE(rop) |
+                          (bl->logic_op_enable ? A5XX_RB_MRT_CONTROL_ROP_ENABLE : 0) |
+                          A5XX_RB_MRT_CONTROL_COMPONENT_ENABLE(
+                             i < num_rts ? (m->write_mask & 0xf) : 0);
+      uint32_t mrt_blend = 0;
+      if (i < num_rts && m->enable && !bl->logic_op_enable) {
+         mrt_ctrl |= A5XX_RB_MRT_CONTROL_BLEND | A5XX_RB_MRT_CONTROL_BLEND2;
+         mrt_blend =
+            A5XX_RB_MRT_BLEND_CONTROL_RGB_SRC_FACTOR(tu5_bf_to_hw(m->src_rgb)) |
+            A5XX_RB_MRT_BLEND_CONTROL_RGB_BLEND_OPCODE(tu5_bo_to_hw(m->op_rgb)) |
+            A5XX_RB_MRT_BLEND_CONTROL_RGB_DEST_FACTOR(tu5_bf_to_hw(m->dst_rgb)) |
+            A5XX_RB_MRT_BLEND_CONTROL_ALPHA_SRC_FACTOR(tu5_bf_to_hw(m->src_alpha)) |
+            A5XX_RB_MRT_BLEND_CONTROL_ALPHA_BLEND_OPCODE(tu5_bo_to_hw(m->op_alpha)) |
+            A5XX_RB_MRT_BLEND_CONTROL_ALPHA_DEST_FACTOR(tu5_bf_to_hw(m->dst_alpha));
+         blend_mask |= (1u << i);
+      }
+      w_pkt4(w, REG_A5XX_RB_MRT_CONTROL(i), 2);
+      w_emit(w, mrt_ctrl);
+      w_emit(w, mrt_blend);
    }
-   uint32_t blend_mask = bl->enable ? 1u : 0u;
-   w_pkt4(w, REG_A5XX_RB_MRT_CONTROL(0), 2);
-   w_emit(w, mrt_ctrl);
-   w_emit(w, mrt_blend);
    w_pkt4(w, REG_A5XX_RB_BLEND_CNTL, 1);
    w_emit(w, A5XX_RB_BLEND_CNTL_ENABLE_BLEND(blend_mask) |
+                (bl->independent_blend ? A5XX_RB_BLEND_CNTL_INDEPENDENT_BLEND : 0) |
                 A5XX_RB_BLEND_CNTL_SAMPLE_MASK(0xffff));
    w_pkt4(w, REG_A5XX_SP_BLEND_CNTL, 1);
    w_emit(w, A5XX_SP_BLEND_CNTL_ENABLE_BLEND(blend_mask) |
@@ -966,10 +1330,12 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
                 A5XX_RB_BLEND_ALPHA_SINT((uint32_t) (int32_t) (CLAMP(bc[3], -1.f, 1.f) * 0x7f)));
    w_emit(w, A5XX_RB_BLEND_ALPHA_F32(bc[3]));
 
-   uint32_t num_rts = prog->num_rts ? prog->num_rts : 1;
+   uint32_t render_comps = 0;
+   for (uint32_t i = 0; i < num_rts; i++)
+      render_comps |= (0xfu << (i * 4u));
    w_pkt4(w, REG_A5XX_RB_FS_OUTPUT_CNTL, 2);
    w_emit(w, A5XX_RB_FS_OUTPUT_CNTL_MRT(num_rts));
-   w_emit(w, A5XX_RB_RENDER_COMPONENTS_RT0(0xf));
+   w_emit(w, render_comps);
 
    /* Shader cache / const partitioning matching fd5_program.c */
    uint32_t vs_instrlen = prog->vs_instrlen;
@@ -1236,8 +1602,8 @@ tu5_hw_emit_gfx_draw(struct tu5_cs_writer *w,
 
       w_pkt4(w, REG_A5XX_VFD_DECODE(emitted), 2);
       w_emit(w, A5XX_VFD_DECODE_INSTR_IDX(emitted) |
-                   A5XX_VFD_DECODE_INSTR_FORMAT(tu5_vfmt_to_hw(a->fmt)) |
-                   A5XX_VFD_DECODE_INSTR_SWAP(WZYX) |
+                   A5XX_VFD_DECODE_INSTR_FORMAT(tu5_pfmt_to_vfmt(a->fmt)) |
+                   A5XX_VFD_DECODE_INSTR_SWAP(tu5_pfmt_to_swap(a->fmt)) |
                    A5XX_VFD_DECODE_INSTR_UNK30 |
                    (a->is_int ? 0 : A5XX_VFD_DECODE_INSTR_FLOAT));
       w_emit(w, 0x00000001); /* STEP_RATE */
@@ -1396,19 +1762,19 @@ tu5_hw_emit_blit2d_img(struct tu5_cs_writer *w,
                        uint64_t src_iova,
                        uint32_t src_pitch,
                        uint32_t src_array_pitch,
-                       enum tu5_color_fmt src_fmt,
+                       enum pipe_format src_fmt,
                        uint32_t sx, uint32_t sy,
                        uint64_t dst_iova,
                        uint32_t dst_pitch,
                        uint32_t dst_array_pitch,
-                       enum tu5_color_fmt dst_fmt,
+                       enum pipe_format dst_fmt,
                        uint32_t dx, uint32_t dy,
                        uint32_t width, uint32_t height)
 {
-   enum a5xx_color_fmt sfmt = tu5_fmt_to_rb(src_fmt);
-   enum a5xx_color_fmt dfmt = tu5_fmt_to_rb(dst_fmt);
-   enum a3xx_color_swap sswap = tu5_fmt_to_swap(src_fmt);
-   enum a3xx_color_swap dswap = tu5_fmt_to_swap(dst_fmt);
+   enum a5xx_color_fmt sfmt = tu5_pfmt_to_rb(src_fmt);
+   enum a5xx_color_fmt dfmt = tu5_pfmt_to_rb(dst_fmt);
+   enum a3xx_color_swap sswap = tu5_pfmt_to_swap(src_fmt);
+   enum a3xx_color_swap dswap = tu5_pfmt_to_swap(dst_fmt);
 
    w_pkt7(w, CP_SET_RENDER_MODE, 1);
    w_emit(w, CP_SET_RENDER_MODE_0_MODE(BLIT2D));

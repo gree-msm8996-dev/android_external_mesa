@@ -367,8 +367,19 @@ tu_get_features(struct tu_physical_device *pdevice,
    *features = (struct vk_features) { false };
 
    if (pdevice->info->chip == 5) {
-      /* Vulkan 1.1 baseline for A5xx (keep optional 1.1 HW features off). */
+      /* Vulkan 1.1 baseline + verified Adreno 530 hardware features. */
       features->fullDrawIndexUint32 = true;
+      features->textureCompressionETC2 = true;
+      features->textureCompressionASTC_LDR = true;
+      features->independentBlend = true;
+      features->samplerAnisotropy = true;
+      features->largePoints = true;
+      features->wideLines = true;
+      features->fillModeNonSolid = true;
+      features->depthBiasClamp = true;
+      features->logicOp = true;
+      features->fragmentStoresAndAtomics = true;
+      features->vertexPipelineStoresAndAtomics = true;
       return;
    }
 
@@ -963,13 +974,13 @@ tu_get_properties(struct tu_physical_device *pdevice,
       props->maxPerStageDescriptorStorageImages = 8;
       props->maxPerStageDescriptorInputAttachments = 8;
       props->maxPerStageResources = 64;
-      props->maxDescriptorSetSamplers = 16;
-      props->maxDescriptorSetUniformBuffers = 12;
+      props->maxDescriptorSetSamplers = 64;
+      props->maxDescriptorSetUniformBuffers = 48;
       props->maxDescriptorSetUniformBuffersDynamic = 8;
-      props->maxDescriptorSetStorageBuffers = 16;
+      props->maxDescriptorSetStorageBuffers = 64;
       props->maxDescriptorSetStorageBuffersDynamic = 4;
-      props->maxDescriptorSetSampledImages = 16;
-      props->maxDescriptorSetStorageImages = 8;
+      props->maxDescriptorSetSampledImages = 64;
+      props->maxDescriptorSetStorageImages = 32;
       props->maxDescriptorSetInputAttachments = 8;
       props->maxComputeSharedMemorySize = pdevice->info->cs_shared_mem_size;
       props->maxComputeWorkGroupCount[0] = 65535;
@@ -983,11 +994,15 @@ tu_get_properties(struct tu_physical_device *pdevice,
       props->minTexelBufferOffsetAlignment = 64;
       props->minUniformBufferOffsetAlignment = 64;
       props->minStorageBufferOffsetAlignment = 64;
+      props->minTexelOffset = -8;
+      props->maxTexelOffset = 7;
+      props->minTexelGatherOffset = -8;
+      props->maxTexelGatherOffset = 7;
       props->maxFramebufferWidth = (1 << 14);
       props->maxFramebufferHeight = (1 << 14);
       props->maxFramebufferLayers = 256;
-      props->optimalBufferCopyOffsetAlignment = 128;
-      props->optimalBufferCopyRowPitchAlignment = 128;
+      props->optimalBufferCopyOffsetAlignment = 64;
+      props->optimalBufferCopyRowPitchAlignment = 64;
       props->nonCoherentAtomSize = 64;
       props->maxVertexInputAttributes = 16;
       props->maxVertexInputBindings = 16;
@@ -995,8 +1010,10 @@ tu_get_properties(struct tu_physical_device *pdevice,
       props->maxVertexInputBindingStride = 2048;
       props->maxVertexOutputComponents = 64;
       props->maxFragmentInputComponents = 64;
-      props->maxFragmentOutputAttachments = 1;
-      props->maxColorAttachments = 1;
+      props->maxFragmentOutputAttachments = 8;
+      props->maxFragmentCombinedOutputResources = 16;
+      props->maxColorAttachments = 8;
+      props->maxDrawIndirectCount = 1;
       props->maxViewports = 1;
       props->maxViewportDimensions[0] = (1 << 14);
       props->maxViewportDimensions[1] = (1 << 14);
@@ -1008,7 +1025,7 @@ tu_get_properties(struct tu_physical_device *pdevice,
       props->mipmapPrecisionBits = 4;
       props->maxDrawIndexedIndexValue = UINT32_MAX;
       props->maxSamplerLodBias = 15.0f;
-      props->maxSamplerAnisotropy = 1.0f;
+      props->maxSamplerAnisotropy = 16.0f;
       props->framebufferColorSampleCounts = VK_SAMPLE_COUNT_1_BIT;
       props->framebufferDepthSampleCounts = VK_SAMPLE_COUNT_1_BIT;
       props->framebufferStencilSampleCounts = VK_SAMPLE_COUNT_1_BIT;
@@ -1020,9 +1037,11 @@ tu_get_properties(struct tu_physical_device *pdevice,
       props->storageImageSampleCounts = VK_SAMPLE_COUNT_1_BIT;
       props->maxSampleMaskWords = 1;
       props->pointSizeRange[0] = 1.0f;
-      props->pointSizeRange[1] = 1.0f;
+      props->pointSizeRange[1] = 4092.0f;
+      props->pointSizeGranularity = 0.0625f;
       props->lineWidthRange[0] = 1.0f;
-      props->lineWidthRange[1] = 1.0f;
+      props->lineWidthRange[1] = 127.5f;
+      props->lineWidthGranularity = 0.5f;
       props->discreteQueuePriorities = 2;
       props->standardSampleLocations = true;
       props->apiVersion = VK_MAKE_VERSION(1, 1, VK_HEADER_VERSION);
@@ -1046,7 +1065,7 @@ tu_get_properties(struct tu_physical_device *pdevice,
       props->maxMultiviewViewCount = 0;
       props->maxMultiviewInstanceIndex = 0;
       props->protectedNoFault = false;
-      props->maxPerSetDescriptors = 64;
+      props->maxPerSetDescriptors = 128;
       props->maxMemoryAllocationSize = 0xFFFFFFFFull;
       props->driverID = VK_DRIVER_ID_MESA_TURNIP;
       snprintf(props->driverName, VK_MAX_DRIVER_NAME_SIZE, "turnip Mesa driver");
@@ -2934,6 +2953,8 @@ tu_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
       tu_destroy_empty_shaders(device);
 
       tu_destroy_dynamic_rendering(device);
+   } else {
+      tu5_device_cleanup(device);
    }
 
    ir3_compiler_destroy(device->compiler);

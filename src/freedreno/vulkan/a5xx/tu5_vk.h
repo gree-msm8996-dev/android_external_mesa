@@ -18,5 +18,6 @@ void tu5_trace_record_ts(struct u_trace *ut, void *cs, void *timestamps,
                          uint64_t ts_offset_B, uint32_t flags);
 void tu5_cmd_buffer_reset_priv(struct tu_cmd_buffer *cmd_buffer);
 void tu5_cmd_buffer_destroy_priv(struct tu_cmd_buffer *cmd_buffer);
+void tu5_device_cleanup(struct tu_device *dev);
 
 #endif /* TU5_VK_H */

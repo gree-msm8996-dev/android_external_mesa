@@ -12,6 +12,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "util/format/u_formats.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -47,28 +49,35 @@ struct tu5_cs_prog_info {
    uint32_t pvtmem_size;
 };
 
-enum tu5_color_fmt {
-   TU5_FMT_R8_UNORM       = 0,
-   TU5_FMT_R8G8B8A8_UNORM = 1,
-   TU5_FMT_B8G8R8A8_UNORM = 2,
-   TU5_FMT_R8G8B8A8_SRGB  = 3,
-   TU5_FMT_B8G8R8A8_SRGB  = 4,
+/* Matches enum a3xx_color_swap without pulling XML headers. */
+enum tu5_color_swap {
+   TU5_SWAP_WZYX = 0,
+   TU5_SWAP_WXYZ = 1,
+   TU5_SWAP_ZYXW = 2,
+   TU5_SWAP_XYZW = 3,
 };
+
+struct tu5_hw_fmt_caps {
+   bool has_vtx;
+   bool has_tex;
+   bool has_rb;
+   bool is_srgb;
+   bool is_depth;
+   bool is_stencil;
+   bool is_compressed;
+   bool is_int;
+   bool is_sint;
+   bool is_uint;
+   uint8_t swap; /* enum tu5_color_swap */
+};
+
+bool tu5_hw_get_fmt_caps(enum pipe_format pfmt, struct tu5_hw_fmt_caps *out);
 
 enum tu5_depth_fmt {
    TU5_DFMT_NONE            = 0,
    TU5_DFMT_D16_UNORM       = 1,
    TU5_DFMT_D24_UNORM_S8_UINT = 2,
    TU5_DFMT_D32_SFLOAT      = 3,
-};
-
-enum tu5_vtx_fmt {
-   TU5_VFMT_R32_FLOAT          = 0,
-   TU5_VFMT_R32G32_FLOAT       = 1,
-   TU5_VFMT_R32G32B32_FLOAT    = 2,
-   TU5_VFMT_R32G32B32A32_FLOAT = 3,
-   TU5_VFMT_R8G8B8A8_UNORM     = 4,
-   TU5_VFMT_R32_UINT           = 5,
 };
 
 enum tu5_prim_type {
@@ -117,11 +126,36 @@ enum tu5_blend_op {
    TU5_BO_MAX              = 4,
 };
 
+enum tu5_logic_op {
+   TU5_ROP_CLEAR         = 0,
+   TU5_ROP_NOR           = 1,
+   TU5_ROP_AND_INVERTED  = 2,
+   TU5_ROP_COPY_INVERTED = 3,
+   TU5_ROP_AND_REVERSE   = 4,
+   TU5_ROP_INVERT        = 5,
+   TU5_ROP_XOR           = 6,
+   TU5_ROP_NAND          = 7,
+   TU5_ROP_AND           = 8,
+   TU5_ROP_EQUIV         = 9,
+   TU5_ROP_NOOP          = 10,
+   TU5_ROP_OR_INVERTED   = 11,
+   TU5_ROP_COPY          = 12,
+   TU5_ROP_OR_REVERSE    = 13,
+   TU5_ROP_OR            = 14,
+   TU5_ROP_SET           = 15,
+};
+
 enum tu5_cull_mode {
    TU5_CULL_NONE  = 0,
    TU5_CULL_FRONT = 1,
    TU5_CULL_BACK  = 2,
    TU5_CULL_BOTH  = 3,
+};
+
+enum tu5_poly_mode {
+   TU5_POLY_FILL  = 0,
+   TU5_POLY_LINE  = 1,
+   TU5_POLY_POINT = 2,
 };
 
 enum tu5_tex_filter {
@@ -150,7 +184,8 @@ struct tu5_mrt_desc {
    uint64_t iova;
    uint32_t pitch;
    uint32_t array_pitch;
-   enum tu5_color_fmt fmt;
+   enum pipe_format fmt;
+   bool valid;
 };
 
 struct tu5_zs_desc {
@@ -160,11 +195,19 @@ struct tu5_zs_desc {
    enum tu5_depth_fmt fmt;
 };
 
-struct tu5_blend_state {
+struct tu5_mrt_blend_state {
    bool enable;
    uint8_t write_mask;
    enum tu5_blend_factor src_rgb, dst_rgb, src_alpha, dst_alpha;
    enum tu5_blend_op op_rgb, op_alpha;
+};
+
+struct tu5_blend_state {
+   struct tu5_mrt_blend_state mrt[8];
+   uint32_t attachment_count;
+   bool independent_blend;
+   bool logic_op_enable;
+   enum tu5_logic_op logic_op;
    float constants[4];
 };
 
@@ -177,6 +220,12 @@ struct tu5_zsa_state {
 struct tu5_rast_state {
    enum tu5_cull_mode cull_mode;
    bool front_cw;
+   enum tu5_poly_mode poly_mode;
+   float line_width;
+   bool depth_bias_enable;
+   float depth_bias_constant;
+   float depth_bias_slope;
+   float depth_bias_clamp;
 };
 
 struct tu5_draw_info {
@@ -199,6 +248,8 @@ struct tu5_sampler_desc {
    bool unnormalized_coords;
    bool compare_enable;
    enum tu5_compare_op compare_op;
+   bool aniso_enable;
+   float max_anisotropy;
 };
 
 struct tu5_tex_desc {
@@ -206,7 +257,7 @@ struct tu5_tex_desc {
    uint32_t width, height, depth;
    uint32_t pitch, array_pitch;
    uint32_t pitchalign; /* log2(pitch_align_bytes) - 6 */
-   enum tu5_color_fmt fmt;
+   enum pipe_format fmt;
    enum tu5_tex_swiz swiz[4];
    uint32_t miplevels;
    bool valid;
@@ -226,7 +277,7 @@ struct tu5_stage_resources {
 struct tu5_vtx_attr_desc {
    uint32_t binding;
    uint32_t offset;
-   enum tu5_vtx_fmt fmt;
+   enum pipe_format fmt;
    uint32_t regid;
    uint32_t compmask;
    bool is_int;
@@ -307,8 +358,8 @@ struct tu5_gfx_prog_info {
 /* Reserve estimates (in dwords) for callers using tu_cs_reserve_space(). */
 #define TU5_HW_INIT_DWORDS         96
 #define TU5_HW_BARRIER_DWORDS      24
-#define TU5_HW_SYSMEM_BEGIN_DWORDS 192
-#define TU5_HW_SYSMEM_CLEAR_DWORDS 48
+#define TU5_HW_SYSMEM_BEGIN_DWORDS 256
+#define TU5_HW_SYSMEM_CLEAR_DWORDS 128
 #define TU5_HW_SYSMEM_END_DWORDS   32
 #define TU5_HW_BLIT2D_SETUP_DWORDS 24
 #define TU5_HW_BLIT2D_OP_DWORDS    48
@@ -343,7 +394,7 @@ tu5_hw_gfx_draw_dwords(uint32_t vtx_attr_cnt,
                        const struct tu5_stage_resources *vs_res,
                        const struct tu5_stage_resources *fs_res)
 {
-   return 360 + 12 * vtx_attr_cnt +
+   return 440 + 12 * vtx_attr_cnt +
           tu5_hw_stage_res_dwords(vs_res) +
           tu5_hw_stage_res_dwords(fs_res);
 }
@@ -359,11 +410,12 @@ void tu5_hw_emit_dispatch(struct tu5_cs_writer *w,
 void tu5_hw_emit_sysmem_begin(struct tu5_cs_writer *w,
                               uint32_t fb_w,
                               uint32_t fb_h,
-                              const struct tu5_mrt_desc *mrt0,
+                              const struct tu5_mrt_desc *mrts,
+                              uint32_t mrt_cnt,
                               const struct tu5_zs_desc *zs);
 void tu5_hw_emit_sysmem_clear(struct tu5_cs_writer *w,
-                              bool clear_color,
-                              uint32_t packed_color,
+                              uint32_t clear_color_mask,
+                              const uint32_t packed_colors[8][4],
                               bool clear_depth,
                               bool clear_stencil,
                               uint32_t packed_zs,
@@ -389,12 +441,12 @@ void tu5_hw_emit_blit2d_img(struct tu5_cs_writer *w,
                             uint64_t src_iova,
                             uint32_t src_pitch,
                             uint32_t src_array_pitch,
-                            enum tu5_color_fmt src_fmt,
+                            enum pipe_format src_fmt,
                             uint32_t sx, uint32_t sy,
                             uint64_t dst_iova,
                             uint32_t dst_pitch,
                             uint32_t dst_array_pitch,
-                            enum tu5_color_fmt dst_fmt,
+                            enum pipe_format dst_fmt,
                             uint32_t dx, uint32_t dy,
                             uint32_t width, uint32_t height);
 void tu5_hw_emit_blit2d_fini(struct tu5_cs_writer *w, uint64_t ts_iova);

@@ -5,6 +5,7 @@
  */
 
 #include "tu_formats.h"
+#include "a5xx/tu5_hw.h"
 
 #include "fdl/fd6_format_table.h"
 #include "common/freedreno_ubwc.h"
@@ -111,43 +112,40 @@ tu_physical_device_get_format_properties(
 {
    VkFormatFeatureFlags2 linear = 0, optimal = 0, buffer = 0;
    if (physical_device->info->chip == 5) {
-      switch (vk_format) {
-      case VK_FORMAT_R8_UNORM:
-      case VK_FORMAT_R8G8B8A8_UNORM:
-      case VK_FORMAT_B8G8R8A8_UNORM:
-      case VK_FORMAT_R8G8B8A8_SRGB:
-      case VK_FORMAT_B8G8R8A8_SRGB:
-         linear = optimal =
-            VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT |
-            VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
-            VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT |
-            VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BLEND_BIT |
-            VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
-            VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT;
-         break;
-      case VK_FORMAT_D16_UNORM:
-      case VK_FORMAT_D24_UNORM_S8_UINT:
-      case VK_FORMAT_X8_D24_UNORM_PACK32:
-      case VK_FORMAT_D32_SFLOAT:
-         linear = optimal =
-            VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT |
-            VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
-            VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT;
-         break;
-      default:
-         break;
-      }
-      switch (vk_format) {
-      case VK_FORMAT_R32_SFLOAT:
-      case VK_FORMAT_R32G32_SFLOAT:
-      case VK_FORMAT_R32G32B32_SFLOAT:
-      case VK_FORMAT_R32G32B32A32_SFLOAT:
-      case VK_FORMAT_R8G8B8A8_UNORM:
-      case VK_FORMAT_R32_UINT:
-         buffer = VK_FORMAT_FEATURE_2_VERTEX_BUFFER_BIT;
-         break;
-      default:
-         break;
+      enum pipe_format format = vk_format_to_pipe_format(vk_format);
+      struct tu5_hw_fmt_caps caps;
+      if (format != PIPE_FORMAT_NONE && tu5_hw_get_fmt_caps(format, &caps)) {
+         const struct util_format_description *desc = util_format_description(format);
+         bool is_npot = !util_is_power_of_two_or_zero(desc->block.bits);
+
+         if (caps.has_vtx)
+            buffer |= VK_FORMAT_FEATURE_2_VERTEX_BUFFER_BIT;
+         if (!is_npot && (caps.has_vtx || caps.has_tex || caps.has_rb)) {
+            buffer |= VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
+                      VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT;
+         }
+         if (caps.has_tex && !is_npot) {
+            optimal |= VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_BIT |
+                       VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
+                       VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT;
+            if (!caps.is_int && !caps.is_depth)
+               optimal |= VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+            if (caps.is_depth)
+               optimal |= VK_FORMAT_FEATURE_2_SAMPLED_IMAGE_DEPTH_COMPARISON_BIT;
+            if (caps.has_rb && !caps.is_depth && !caps.is_stencil) {
+               optimal |= VK_FORMAT_FEATURE_2_BLIT_SRC_BIT |
+                          VK_FORMAT_FEATURE_2_BLIT_DST_BIT |
+                          VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BIT;
+               if (!caps.is_int)
+                  optimal |= VK_FORMAT_FEATURE_2_COLOR_ATTACHMENT_BLEND_BIT;
+            }
+         }
+         if (caps.is_depth || caps.is_stencil) {
+            optimal |= VK_FORMAT_FEATURE_2_DEPTH_STENCIL_ATTACHMENT_BIT |
+                       VK_FORMAT_FEATURE_2_TRANSFER_SRC_BIT |
+                       VK_FORMAT_FEATURE_2_TRANSFER_DST_BIT;
+         }
+         linear = caps.is_compressed ? 0 : optimal;
       }
       out_properties->linearTilingFeatures = linear;
       out_properties->optimalTilingFeatures = optimal;
