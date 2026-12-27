@@ -29,6 +29,7 @@
 #include "util/log.h"
 #include "util/u_math.h"
 #include "vk_android.h"
+#include "vk_descriptor_update_template.h"
 #include "vk_image.h"
 #include "vk_pipeline.h"
 
@@ -1287,7 +1288,7 @@ tu5_CreateComputePipelines(VkDevice _device,
 
       NIR_PASS(_, nir, nir_lower_system_values);
       nir_lower_compute_system_values_options csv_opts = {
-         .has_base_workgroup_id = false,
+         .has_base_workgroup_id = true,
       };
       NIR_PASS(_, nir, nir_lower_compute_system_values, &csv_opts);
       NIR_PASS(_, nir, nir_lower_explicit_io, nir_var_mem_shared,
@@ -2359,11 +2360,14 @@ tu5_CmdPipelineBarrier2(VkCommandBuffer commandBuffer,
    cmd_buffer->cs.cur = w.cur;
 }
 
-static VKAPI_ATTR void VKAPI_CALL
-tu5_CmdDispatch(VkCommandBuffer commandBuffer,
-                uint32_t groupCountX,
-                uint32_t groupCountY,
-                uint32_t groupCountZ)
+static void
+tu5_dispatch_common(VkCommandBuffer commandBuffer,
+                    uint32_t baseGroupX,
+                    uint32_t baseGroupY,
+                    uint32_t baseGroupZ,
+                    uint32_t groupCountX,
+                    uint32_t groupCountY,
+                    uint32_t groupCountZ)
 {
    VK_FROM_HANDLE(tu_cmd_buffer, cmd_buffer, commandBuffer);
    struct tu5_cmd_state *st = tu5_get_cmd_state(cmd_buffer);
@@ -2386,9 +2390,9 @@ tu5_CmdDispatch(VkCommandBuffer commandBuffer,
          .num_work_groups_y = groupCountY,
          .num_work_groups_z = groupCountZ,
          .work_dim = 3,
-         .base_group_x = 0,
-         .base_group_y = 0,
-         .base_group_z = 0,
+         .base_group_x = baseGroupX,
+         .base_group_y = baseGroupY,
+         .base_group_z = baseGroupZ,
          .subgroup_size = v->info.subgroup_size,
          .local_group_size_x = priv->prog.local_size[0],
          .local_group_size_y = priv->prog.local_size[1],
@@ -2415,6 +2419,77 @@ tu5_CmdDispatch(VkCommandBuffer commandBuffer,
    tu5_hw_emit_dispatch(&w, &priv->prog, &cs_res.res, groups,
                         global_iova(cmd_buffer, seqno_dummy));
    cmd_buffer->cs.cur = w.cur;
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+tu5_CmdDispatch(VkCommandBuffer commandBuffer,
+                uint32_t groupCountX,
+                uint32_t groupCountY,
+                uint32_t groupCountZ)
+{
+   tu5_dispatch_common(commandBuffer, 0, 0, 0,
+                       groupCountX, groupCountY, groupCountZ);
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+tu5_CmdDispatchBase(VkCommandBuffer commandBuffer,
+                    uint32_t baseGroupX,
+                    uint32_t baseGroupY,
+                    uint32_t baseGroupZ,
+                    uint32_t groupCountX,
+                    uint32_t groupCountY,
+                    uint32_t groupCountZ)
+{
+   tu5_dispatch_common(commandBuffer, baseGroupX, baseGroupY, baseGroupZ,
+                       groupCountX, groupCountY, groupCountZ);
+}
+
+static VKAPI_ATTR void VKAPI_CALL
+tu5_UpdateDescriptorSetWithTemplate(VkDevice device,
+                                    VkDescriptorSet descriptorSet,
+                                    VkDescriptorUpdateTemplate descriptorUpdateTemplate,
+                                    const void *pData)
+{
+   VK_FROM_HANDLE(vk_descriptor_update_template, templ, descriptorUpdateTemplate);
+   if (!templ || !pData)
+      return;
+
+   for (uint32_t i = 0; i < templ->entry_count; i++) {
+      const struct vk_descriptor_template_entry *e = &templ->entries[i];
+      for (uint32_t j = 0; j < e->array_count; j++) {
+         const void *src = (const uint8_t *) pData + e->offset + j * e->stride;
+         VkWriteDescriptorSet w = {
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = descriptorSet,
+            .dstBinding = e->binding,
+            .dstArrayElement = e->array_element + j,
+            .descriptorCount = 1,
+            .descriptorType = e->type,
+         };
+         switch (e->type) {
+         case VK_DESCRIPTOR_TYPE_SAMPLER:
+         case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER:
+         case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE:
+         case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+         case VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT:
+            w.pImageInfo = (const VkDescriptorImageInfo *) src;
+            break;
+         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER:
+         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER:
+         case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC:
+         case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC:
+            w.pBufferInfo = (const VkDescriptorBufferInfo *) src;
+            break;
+         case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+         case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+            w.pTexelBufferView = (const VkBufferView *) src;
+            break;
+         default:
+            continue;
+         }
+         tu5_UpdateDescriptorSets(device, 1, &w, 0, NULL);
+      }
+   }
 }
 
 static VKAPI_ATTR void VKAPI_CALL
@@ -2636,6 +2711,14 @@ tu5_override_device_entrypoints(struct vk_device_dispatch_table *table)
    table->CmdPipelineBarrier = vk_common_CmdPipelineBarrier;
    table->CmdPipelineBarrier2 = tu5_CmdPipelineBarrier2;
    table->CmdDispatch = tu5_CmdDispatch;
+   table->CmdDispatchBase = tu5_CmdDispatchBase;
+   table->CmdDispatchBaseKHR = tu5_CmdDispatchBase;
+   table->CreateDescriptorUpdateTemplate = vk_common_CreateDescriptorUpdateTemplate;
+   table->CreateDescriptorUpdateTemplateKHR = vk_common_CreateDescriptorUpdateTemplate;
+   table->DestroyDescriptorUpdateTemplate = vk_common_DestroyDescriptorUpdateTemplate;
+   table->DestroyDescriptorUpdateTemplateKHR = vk_common_DestroyDescriptorUpdateTemplate;
+   table->UpdateDescriptorSetWithTemplate = tu5_UpdateDescriptorSetWithTemplate;
+   table->UpdateDescriptorSetWithTemplateKHR = tu5_UpdateDescriptorSetWithTemplate;
    table->CmdDraw = tu5_CmdDraw;
    table->CmdDrawIndexed = tu5_CmdDrawIndexed;
    table->CmdDrawIndirect = tu5_CmdDrawIndirect;

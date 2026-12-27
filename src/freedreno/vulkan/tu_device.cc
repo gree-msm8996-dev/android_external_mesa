@@ -149,6 +149,8 @@ get_device_extensions(const struct tu_physical_device *device,
          .KHR_copy_commands2 = true,
          .KHR_create_renderpass2 = true,
          .KHR_dedicated_allocation = true,
+         .KHR_descriptor_update_template = true,
+         .KHR_device_group = true,
          .KHR_driver_properties = true,
          .KHR_external_fence = true,
          .KHR_external_fence_fd = true,
@@ -157,6 +159,14 @@ get_device_extensions(const struct tu_physical_device *device,
          .KHR_external_semaphore = true,
          .KHR_external_semaphore_fd = true,
          .KHR_get_memory_requirements2 = true,
+         .KHR_maintenance1 = true,
+         .KHR_maintenance2 = true,
+         .KHR_maintenance3 = true,
+         .KHR_multiview = true,
+         .KHR_relaxed_block_layout = true,
+         .KHR_sampler_ycbcr_conversion = true,
+         .KHR_storage_buffer_storage_class = true,
+         .KHR_variable_pointers = true,
          .EXT_external_memory_dma_buf = true,
       } };
 #if DETECT_OS_ANDROID
@@ -357,7 +367,8 @@ tu_get_features(struct tu_physical_device *pdevice,
    *features = (struct vk_features) { false };
 
    if (pdevice->info->chip == 5) {
-      /* Conservative Vulkan 1.0 compute-only baseline for A5xx. */
+      /* Vulkan 1.1 baseline for A5xx (keep optional 1.1 HW features off). */
+      features->fullDrawIndexUint32 = true;
       return;
    }
 
@@ -978,13 +989,65 @@ tu_get_properties(struct tu_physical_device *pdevice,
       props->optimalBufferCopyOffsetAlignment = 128;
       props->optimalBufferCopyRowPitchAlignment = 128;
       props->nonCoherentAtomSize = 64;
-      props->apiVersion = VK_MAKE_VERSION(1, 0, VK_HEADER_VERSION);
+      props->maxVertexInputAttributes = 16;
+      props->maxVertexInputBindings = 16;
+      props->maxVertexInputAttributeOffset = 2047;
+      props->maxVertexInputBindingStride = 2048;
+      props->maxVertexOutputComponents = 64;
+      props->maxFragmentInputComponents = 64;
+      props->maxFragmentOutputAttachments = 1;
+      props->maxColorAttachments = 1;
+      props->maxViewports = 1;
+      props->maxViewportDimensions[0] = (1 << 14);
+      props->maxViewportDimensions[1] = (1 << 14);
+      props->viewportBoundsRange[0] = -32768.0f;
+      props->viewportBoundsRange[1] = 32767.0f;
+      props->viewportSubPixelBits = 8;
+      props->subPixelPrecisionBits = 8;
+      props->subTexelPrecisionBits = 8;
+      props->mipmapPrecisionBits = 4;
+      props->maxDrawIndexedIndexValue = UINT32_MAX;
+      props->maxSamplerLodBias = 15.0f;
+      props->maxSamplerAnisotropy = 1.0f;
+      props->framebufferColorSampleCounts = VK_SAMPLE_COUNT_1_BIT;
+      props->framebufferDepthSampleCounts = VK_SAMPLE_COUNT_1_BIT;
+      props->framebufferStencilSampleCounts = VK_SAMPLE_COUNT_1_BIT;
+      props->framebufferNoAttachmentsSampleCounts = VK_SAMPLE_COUNT_1_BIT;
+      props->sampledImageColorSampleCounts = VK_SAMPLE_COUNT_1_BIT;
+      props->sampledImageIntegerSampleCounts = VK_SAMPLE_COUNT_1_BIT;
+      props->sampledImageDepthSampleCounts = VK_SAMPLE_COUNT_1_BIT;
+      props->sampledImageStencilSampleCounts = VK_SAMPLE_COUNT_1_BIT;
+      props->storageImageSampleCounts = VK_SAMPLE_COUNT_1_BIT;
+      props->maxSampleMaskWords = 1;
+      props->pointSizeRange[0] = 1.0f;
+      props->pointSizeRange[1] = 1.0f;
+      props->lineWidthRange[0] = 1.0f;
+      props->lineWidthRange[1] = 1.0f;
+      props->discreteQueuePriorities = 2;
+      props->standardSampleLocations = true;
+      props->apiVersion = VK_MAKE_VERSION(1, 1, VK_HEADER_VERSION);
       props->driverVersion = vk_get_driver_version();
       props->vendorID = 0x5143;
       props->deviceID = pdevice->dev_id.chip_id;
       props->deviceType = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
       strcpy(props->deviceName, pdevice->name);
       memcpy(props->pipelineCacheUUID, pdevice->cache_uuid, VK_UUID_SIZE);
+      /* Vulkan 1.1 core properties (avoid any a6xx fields) */
+      memcpy(props->deviceUUID, pdevice->device_uuid, VK_UUID_SIZE);
+      memcpy(props->driverUUID, pdevice->driver_uuid, VK_UUID_SIZE);
+      memset(props->deviceLUID, 0, VK_LUID_SIZE);
+      props->deviceNodeMask = 0;
+      props->deviceLUIDValid = false;
+      props->subgroupSize = pdevice->info->threadsize_base ? pdevice->info->threadsize_base : 64;
+      props->subgroupSupportedStages = VK_SHADER_STAGE_COMPUTE_BIT;
+      props->subgroupSupportedOperations = VK_SUBGROUP_FEATURE_BASIC_BIT;
+      props->subgroupQuadOperationsInAllStages = false;
+      props->pointClippingBehavior = VK_POINT_CLIPPING_BEHAVIOR_ALL_CLIP_PLANES;
+      props->maxMultiviewViewCount = 0;
+      props->maxMultiviewInstanceIndex = 0;
+      props->protectedNoFault = false;
+      props->maxPerSetDescriptors = 64;
+      props->maxMemoryAllocationSize = 0xFFFFFFFFull;
       props->driverID = VK_DRIVER_ID_MESA_TURNIP;
       snprintf(props->driverName, VK_MAX_DRIVER_NAME_SIZE, "turnip Mesa driver");
       snprintf(props->driverInfo, VK_MAX_DRIVER_INFO_SIZE,
