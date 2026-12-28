@@ -406,6 +406,7 @@ fd5_emit_tile_init(struct fd_batch *batch) assert_dt
 
    emit_zs(ring, pfb->zsbuf, batch->gmem_state);
    emit_mrt(ring, pfb->nr_cbufs, pfb->cbufs, batch->gmem_state);
+   emit_msaa(ring, pfb->samples);
 
    /* Enable stream output for the first pass (likely the binning). */
    OUT_PKT4(ring, REG_A5XX_VPC_SO_OVERRIDE, 1);
@@ -557,6 +558,7 @@ fd5_emit_tile_mem2gmem(struct fd_batch *batch, const struct fd_tile *tile)
 
    emit_mrt(ring, pfb->nr_cbufs, pfb->cbufs, NULL);
    //	emit_zs(ring, pfb->zsbuf, NULL);
+   emit_msaa(ring, pfb->samples);
 
    OUT_PKT4(ring, REG_A5XX_RB_CNTL, 1);
    OUT_RING(ring, A5XX_RB_CNTL_WIDTH(gmem->bin_w) |

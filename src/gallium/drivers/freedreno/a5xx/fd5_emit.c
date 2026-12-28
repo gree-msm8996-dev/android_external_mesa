@@ -184,6 +184,7 @@ setup_border_colors(struct fd_texture_stateobj *tex,
       const struct util_format_description *desc =
          util_format_description(format);
 
+      memset(e, 0, sizeof(*e));
       e->rgb565 = 0;
       e->rgb5a1 = 0;
       e->rgba4 = 0;
