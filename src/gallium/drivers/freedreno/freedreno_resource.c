@@ -1552,6 +1552,20 @@ fd_resource_from_handle(struct pipe_screen *pscreen,
    else
       rsc->layout.pitchalign = MAX2(rsc->layout.pitchalign, 5);
 
+   /* On a5xx, TPL1 texture sampling supports 64-byte pitch alignment
+    * (PITCHALIGN=0 -> pitchalign=6), while GMEM resolve requires
+    * gmem_align_w pixels (e.g. 128 bytes for cpp=2). Allow 64-byte-aligned
+    * linear sampler-only imports such as NV12 chroma planes (R8G8_UNORM).
+    */
+   if (is_a5xx(screen) &&
+       !(prsc->bind & (PIPE_BIND_RENDER_TARGET | PIPE_BIND_DEPTH_STENCIL)) &&
+       (handle->modifier == DRM_FORMAT_MOD_LINEAR ||
+        handle->modifier == DRM_FORMAT_MOD_INVALID) &&
+       fd_resource_pitch(rsc, 0) != rsc->layout.pitch0 &&
+       (rsc->layout.pitch0 & 63) == 0) {
+      rsc->layout.pitchalign = 6;
+   }
+
    if (rsc->layout.pitch0 < (prsc->width0 * rsc->layout.cpp) ||
        fd_resource_pitch(rsc, 0) != rsc->layout.pitch0)
       goto fail;
